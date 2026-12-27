@@ -1,0 +1,363 @@
+@import "tailwindcss";
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: #f4f4f5;
+  color: #18181b;
+  font-family:
+    system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+/* ---- Workspace UI behaviour ---- */
+
+/* The canvas UI is not text content: dragging must never highlight labels. */
+body {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* ---- Motion ---- */
+
+@keyframes panel-in {
+  from {
+    opacity: 0;
+    transform: translate(var(--shift-x, 0), var(--shift-y, 0)) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes panel-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translate(var(--shift-x, 0), var(--shift-y, 0)) scale(0.94);
+  }
+}
+
+@keyframes bar-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes wiggle {
+  0%,
+  100% {
+    transform: rotate(-1.8deg);
+  }
+  50% {
+    transform: rotate(1.8deg);
+  }
+}
+
+@keyframes fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.anim-panel-in {
+  animation: panel-in 190ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.anim-panel-out {
+  animation: panel-out 130ms ease-in both;
+}
+.anim-bar-pop {
+  animation: bar-pop 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.anim-fade-in {
+  animation: fade-in 140ms ease-out both;
+}
+.anim-fade-out {
+  animation: fade-out 160ms ease-in both;
+}
+.anim-wiggle {
+  animation: wiggle 280ms ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .anim-panel-in,
+  .anim-panel-out,
+  .anim-bar-pop,
+  .anim-fade-in,
+  .anim-fade-out {
+    animation-duration: 1ms;
+  }
+  .anim-wiggle {
+    animation: none;
+  }
+}
+
+/* Everything clickable shows the hand. */
+button:not(:disabled),
+[role="menuitem"]:not(:disabled),
+select:not(:disabled),
+input[type="range"]:not(:disabled),
+input[type="color"] {
+  cursor: pointer;
+}
+button:disabled {
+  cursor: default;
+}
+/* While the toolbar is being dragged, the grabbing hand wins. */
+.cursor-grabbing * {
+  cursor: grabbing;
+}
+
+/* Form fields stay selectable even though the workspace is not. */
+input,
+textarea {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* The app's slider: a slim filled track with a ringed thumb. */
+.ws-range {
+  appearance: none;
+  -webkit-appearance: none;
+  display: block;
+  width: 100%;
+  height: 18px;
+  background: transparent;
+  --track: linear-gradient(to right, #18181b var(--fill), #e4e4e7 var(--fill));
+}
+.ws-range::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--track);
+}
+.ws-range::-moz-range-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--track);
+}
+.ws-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 18px;
+  height: 18px;
+  margin-top: -6px;
+  border: 2px solid #18181b;
+  border-radius: 999px;
+  background: #fff;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.2);
+  transition: transform 120ms ease;
+}
+.ws-range::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: 2px solid #18181b;
+  border-radius: 999px;
+  background: #fff;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.2);
+}
+.ws-range:active::-webkit-slider-thumb {
+  transform: scale(1.15);
+}
+.ws-number {
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+.ws-number::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+}
+
+/* ---- Themes ----
+   Utilities read these variables, so redefining them re-skins the whole app. */
+@theme {
+  --color-accent: #71717a;
+}
+:root {
+  --outside: #ececef;
+  --page-edge: #c9c9d1;
+  --grid: #e4e4e7;
+  --canvas: #ffffff;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --color-white: #2a2a2f;
+  --color-zinc-100: #36363c;
+  --color-zinc-200: #43434b;
+  --color-zinc-300: #585861;
+  --color-zinc-400: #8d8d97;
+  --color-zinc-500: #a6a6b0;
+  --color-zinc-600: #c3c3cc;
+  --color-zinc-700: #d8d8df;
+  --color-zinc-800: #ebebf0;
+  --color-zinc-900: #f7f7fa;
+  --ink: #f4f4f7;
+  --outside: #2b2b30;
+  --page-edge: #5a5a64;
+  --grid: #2d2d33;
+  --canvas: #1c1c1f;
+}
+html,
+body {
+  background: var(--canvas);
+  color: var(--color-zinc-900, #18181b);
+}
+svg[data-canvas] {
+  background: var(--canvas);
+  transition: background-color 200ms;
+}
+.ws-range {
+  --track: linear-gradient(to right, var(--color-zinc-500) var(--fill), var(--color-zinc-200) var(--fill));
+}
+.ws-range::-webkit-slider-thumb {
+  border-color: var(--color-zinc-500);
+  background: #fff;
+}
+.ws-range::-moz-range-thumb {
+  border-color: var(--color-zinc-500);
+}
+@media (prefers-reduced-motion: no-preference) {
+  button {
+    transition: background-color 140ms, color 140ms, transform 140ms, opacity 140ms;
+  }
+}
+
+/* ---- One motion language: everything eases in and out. ---- */
+@keyframes ws-in {
+  from { opacity: 0; scale: 0.94; }
+}
+@keyframes ws-out {
+  to { opacity: 0; scale: 0.95; }
+}
+@keyframes ws-dim {
+  from { background-color: transparent; }
+}
+@keyframes ws-undim {
+  to { background-color: transparent; }
+}
+.anim-in,
+.anim-fade-in {
+  animation: ws-in 170ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+.anim-out {
+  animation: ws-out 150ms ease-in forwards;
+  pointer-events: none;
+}
+.anim-dim-in {
+  animation: ws-dim 170ms ease-out backwards;
+}
+.anim-dim-out {
+  animation: ws-undim 150ms ease-in forwards;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .anim-in,
+  .anim-out,
+  .anim-dim-in,
+  .anim-dim-out {
+    animation-duration: 1ms;
+  }
+}
+@keyframes ws-slide {
+  from { opacity: 0; translate: calc(100% + 12px) 0; }
+}
+@keyframes ws-slide-out {
+  to { opacity: 0; translate: calc(100% + 12px) 0; }
+}
+.anim-slide-in {
+  animation: ws-slide 220ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+.anim-slide-out {
+  animation: ws-slide-out 150ms ease-in forwards;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .anim-slide-in,
+  .anim-slide-out {
+    animation-duration: 1ms;
+  }
+}
+
+:root {
+  --grid-strong: #b4b4bd;
+  --grid-text: #52525b;
+}
+:root[data-theme="dark"] {
+  --grid-strong: #55555f;
+  --grid-text: #b4b4bd;
+}
+/* Color changes (hover, active, theme) always ease. */
+input,
+select,
+textarea,
+.rounded-2xl {
+  transition: background-color 150ms, border-color 150ms, color 150ms, box-shadow 150ms;
+}
+@keyframes ws-appear {
+  from { opacity: 0; }
+}
+.anim-grid {
+  animation: ws-appear 220ms ease-out backwards;
+}
+/* Concave joins, so the side panel's tabs read as part of its edge. */
+.panel-tabs {
+  margin-right: -1px;
+}
+.panel-tabs::before,
+.panel-tabs::after {
+  content: "";
+  position: absolute;
+  right: 1px;
+  width: 12px;
+  height: 12px;
+  pointer-events: none;
+}
+.panel-tabs::before {
+  bottom: 100%;
+  background: radial-gradient(circle at 0 0, transparent 11px, var(--color-zinc-200) 11px 12px, var(--color-white) 12px);
+}
+.panel-tabs::after {
+  top: 100%;
+  background: radial-gradient(circle at 0 100%, transparent 11px, var(--color-zinc-200) 11px 12px, var(--color-white) 12px);
+}
+@keyframes ws-rise {
+  from { opacity: 0; translate: 0 6px; }
+}
+.anim-row,
+.anim-tab {
+  animation: ws-rise 180ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+@media (prefers-reduced-motion: reduce) {
+  .anim-row,
+  .anim-tab,
+  .anim-grid {
+    animation: none;
+  }
+}
+
+.anim-fade-out {
+  animation: ws-fade-out 150ms ease-in forwards;
+}
+@keyframes ws-fade-out {
+  to { opacity: 0; }
+}
