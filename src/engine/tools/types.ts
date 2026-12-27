@@ -1,14 +1,22 @@
 import type { Brush, BrushSettings } from "../brushes/types";
 import type { Layer, Page } from "../document/types";
+import type { Vec2 } from "../geometry/types";
 import type { History } from "../history/History";
 import type { InputSample } from "../input/types";
+import type { DocObject, ShapeKind, ShapeObject } from "../objects/types";
 import type { OverlayModel } from "../rendering/types";
 import type { SelectionState } from "../selection/SelectionState";
-import type { Vec2 } from "../geometry/types";
-import type { DocObject, ShapeKind, ShapeObject } from "../objects/types";
 import type { Viewport } from "../viewport/Viewport";
 
-export type ToolId = "select" | "lasso" | "hand" | "pen" | "eraser" | "text" | "shape";
+export type ToolId =
+  | "select"
+  | "lasso"
+  | "hand"
+  | "pen"
+  | "eraser"
+  | "text"
+  | "shape";
+export type SelectMode = "tap" | "box" | "lasso";
 
 export interface ShapeSettings {
   shape: ShapeKind;

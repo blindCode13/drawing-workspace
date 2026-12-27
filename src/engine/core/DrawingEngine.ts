@@ -46,7 +46,7 @@ import { ShapeTool } from "../tools/ShapeTool";
 import { TextTool } from "../tools/TextTool";
 import { PenTool } from "../tools/PenTool";
 import { SelectTool } from "../tools/SelectTool";
-import type { InvalidateFlag, EraserSettings, Modifiers, ShapeFocus, ShapeSettings, Tool, ToolContext, ToolId } from "../tools/types";
+import type { InvalidateFlag, EraserSettings, Modifiers, SelectMode, ShapeFocus, ShapeSettings, Tool, ToolContext, ToolId } from "../tools/types";
 import { ChangeNotifier } from "../utils/ChangeNotifier";
 import { Viewport } from "../viewport/Viewport";
 
@@ -71,6 +71,7 @@ export interface EngineState {
   canUndo: boolean;
   canRedo: boolean;
   activeTool: ToolId;
+  selectMode: SelectMode;
   selectionCount: number;
   activeBrushId: string;
   brushSettings: BrushSettings;
@@ -220,11 +221,12 @@ export class DrawingEngine {
   private readonly renderer = new SvgRenderer();
   private readonly input = new PointerInput();
   private readonly notifier = new ChangeNotifier();
-  private readonly tools: Record<ToolId, Tool>;
+  private readonly tools: Record<ToolId, Tool> & { select: SelectTool; lasso: SelectTool };
 
   private svg: SVGSVGElement | null = null;
   private cursor = "default";
   private activeToolId: ToolId = "pen";
+  private selectMode: SelectMode = "box";
   private activeBrushId = "monoline";
   private brushSettings: BrushSettings = { ...DEFAULT_BRUSH_SETTINGS };
   private clipboard: DocObject[] = [];
@@ -381,9 +383,22 @@ export class DrawingEngine {
     previous.cancel();
     previous.deactivate();
     this.activeToolId = id;
+    if (id === "select") this.selectMode = "box";
+    else if (id === "lasso") this.selectMode = "lasso";
+    this.tools.select.setSelectionMode(this.selectMode);
+    this.tools.lasso.setSelectionMode(this.selectMode);
     this.activeTool.activate();
     this.invalidate("preview");
     this.invalidate("overlay");
+    this.refreshSnapshot();
+  }
+
+  setSelectMode(mode: SelectMode): void {
+    const toolId = mode === "lasso" ? "lasso" : "select";
+    if (this.activeToolId !== toolId) this.setTool(toolId);
+    this.selectMode = mode;
+    this.tools.select.setSelectionMode(mode);
+    this.tools.lasso.setSelectionMode(mode);
     this.refreshSnapshot();
   }
 
@@ -1572,6 +1587,7 @@ export class DrawingEngine {
       canUndo: this.history.canUndo,
       canRedo: this.history.canRedo,
       activeTool: this.activeToolId,
+      selectMode: this.selectMode,
       selectionCount: this.selection.size,
       activeBrushId: this.activeBrushId,
       brushSettings: { ...this.brushSettings },
