@@ -9,6 +9,7 @@ function isTextEntry(target: EventTarget | null): boolean {
   return (
     target.isContentEditable ||
     target.tagName === "TEXTAREA" ||
+    target.tagName === "MATH-FIELD" ||
     (target instanceof HTMLInputElement && ["text", "search", "number"].includes(target.type))
   );
 }

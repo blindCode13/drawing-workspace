@@ -1,11 +1,12 @@
 import type { InputSample } from "../input/types";
 import type { Tool, ToolContext } from "./types";
 
-/** Click to type new text, or click existing text to edit it. The editor itself lives in the UI. */
+/**
+ * Click to type something new, or click an existing one to edit it. Text and equations behave the
+ * same way; only what opens differs. The editor itself lives in the UI.
+ */
 export class TextTool implements Tool {
-  readonly id = "text" as const;
-
-  constructor(private readonly ctx: ToolContext) {}
+  constructor(private readonly ctx: ToolContext, readonly id: "text" | "equation" = "text") {}
 
   activate(): void {
     this.ctx.setCursor("text");
@@ -21,7 +22,9 @@ export class TextTool implements Tool {
   onHover(): void {}
 
   onPointerDown(sample: InputSample): boolean {
-    this.ctx.editText(this.ctx.viewport.screenToDocument(sample));
+    const point = this.ctx.viewport.screenToDocument(sample);
+    if (this.id === "equation") this.ctx.editEquation(point);
+    else this.ctx.editText(point);
     return false;
   }
 

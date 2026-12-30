@@ -1,4 +1,5 @@
 import { DEFAULT_GRID, type GridSettings } from "../grid/types";
+import { GRAPH_COLORS, type GraphExpression } from "../graph/types";
 import type { DocObject } from "../objects/types";
 import { createId } from "../utils/id";
 import { createLayer } from "./factory";
@@ -19,6 +20,7 @@ export interface BoardPage {
   viewport: { zoom: number; panX: number; panY: number };
   /** Bottom layer first. */
   layers: Layer[];
+  graphs?: GraphExpression[];
 }
 
 export const BOARD_FILE_TYPE = "drawing-workspace-board";
@@ -82,12 +84,38 @@ function isObject(value: unknown): value is DocObject {
     // Only embedded pictures: an imported file must not make the app fetch anything.
     return typeof value.src === "string" && value.src.startsWith("data:image/") && isRecord(value.crop) && isRecord(value.natural);
   }
+  if (value.type === "math") {
+    // The markup is cleaned again wherever it is drawn.
+    return typeof value.latex === "string" && typeof value.markup === "string" && isRecord(value.viewBox);
+  }
   return value.type === "text" && typeof value.text === "string" && isRecord(value.font);
 }
 
 function readGrid(value: unknown): GridSettings {
   const grid = { ...DEFAULT_GRID, ...(isRecord(value) ? value : {}) } as GridSettings;
   return { ...grid, size: Math.min(500, Math.max(2, num(grid.size, 20))), majorEvery: Math.max(2, num(grid.majorEvery, 5)) };
+}
+
+function readGraphs(value: unknown): GraphExpression[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter(isRecord).slice(0, 200).map((g) => {
+    const limits = isRecord(g.limits) ? g.limits : {};
+    const limit = (k: string) => (Number.isFinite(limits[k]) ? (limits[k] as number) : undefined);
+    return {
+      id: typeof g.id === "string" ? g.id : createId("eq"),
+      latex: String(g.latex ?? "").slice(0, 2000),
+      color: typeof g.color === "string" && /^#[0-9a-f]{6}$/i.test(g.color) ? g.color : GRAPH_COLORS[0],
+      plotted: g.plotted === true,
+      origin: typeof g.origin === "string" ? g.origin : undefined,
+      bend: isRecord(g.bend) && typeof g.bend.base === "string" && Array.isArray(g.bend.c)
+        ? { base: g.bend.base, c: g.bend.c.map((n: unknown) => num(n, 0)) } : undefined,
+      move: isRecord(g.move) ? { x: num(g.move.x, 0), y: num(g.move.y, 0), deg: num(g.move.deg, 0) } : undefined,
+      limits: { xMin: limit("xMin"), xMax: limit("xMax"), yMin: limit("yMin"), yMax: limit("yMax") },
+      pins: (Array.isArray(g.pins) ? g.pins : [])
+        .filter((p): p is { x: number; y: number } => isRecord(p) && Number.isFinite(p.x) && Number.isFinite(p.y))
+        .slice(0, 500),
+    };
+  });
 }
 
 function readPage(value: unknown, index: number): BoardPage {
@@ -114,6 +142,7 @@ function readPage(value: unknown, index: number): BoardPage {
     background: typeof value.background === "string" ? value.background : null,
     viewport: { zoom: num(view.zoom, 1) || 1, panX: num(view.panX, 0), panY: num(view.panY, 0) },
     layers: layers.length ? layers : [createLayer()],
+    graphs: readGraphs(value.graphs),
   };
 }
 

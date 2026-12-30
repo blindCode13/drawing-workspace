@@ -25,7 +25,9 @@ const STORAGE_KEY = "drawing-workplace.toolbar.v2";
 /** The previous layout format. Only its position is carried over. */
 const LEGACY_KEY = "drawing-workplace.toolbar.v1";
 
-const DEFAULT_TOOLS: readonly ToolId[] = ["select", "pen", "eraser", "lasso", "hand", "text", "shape"];
+const DEFAULT_TOOLS: readonly ToolId[] = ["select", "pen", "eraser", "lasso", "hand", "text", "equation", "shape"];
+/** Tools that existed before saved bars started listing the tools they know about. */
+const ORIGINAL_TOOLS: readonly ToolId[] = ["select", "pen", "eraser", "lasso", "hand", "text", "shape"];
 const DEFAULT_PLACEMENT: Placement = { mode: "docked", edge: "bottom", offset: 0.5 };
 
 function createSlot(id: string, toolId: ToolId, extras?: { brush?: BrushSettings; shape?: ShapeId }): ToolSlot {
@@ -107,6 +109,14 @@ function loadState(): ToolbarState {
   }
   if (slots.length === 0) return DEFAULT_STATE;
 
+  // A tool added by an update joins a saved bar once, after its neighbour. Removing it sticks.
+  const known = Array.isArray(data.known) ? (data.known as ToolId[]) : ORIGINAL_TOOLS;
+  for (const toolId of DEFAULT_TOOLS) {
+    if (known.includes(toolId) || seen.has(toolId)) continue;
+    const before = slots.findIndex((slot) => slot.toolId === DEFAULT_TOOLS[DEFAULT_TOOLS.indexOf(toolId) - 1]);
+    slots.splice(before < 0 ? slots.length : before + 1, 0, createSlot(`slot-${toolId}`, toolId));
+  }
+
   const preferred = slots.find((slot) => slot.toolId === "pen") ?? slots[0];
   return {
     slots,
@@ -120,7 +130,7 @@ function saveState(state: ToolbarState): void {
   try {
     // The active slot is not persisted: the engine always starts on the pen.
     const { slots, minimized, placement } = state;
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ slots, minimized, placement }));
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ slots, minimized, placement, known: DEFAULT_TOOLS }));
   } catch {
     // Storage can be unavailable (private mode, quota); the toolbar still works for this session.
   }

@@ -26,7 +26,7 @@ export function Thumbnail({ engine, pageId, layerId, objectId, className = "" }:
     <span className={`flex items-center justify-center overflow-hidden rounded-lg border border-zinc-200 bg-[var(--canvas)] ${className}`}>
       {/* A data URL built in the browser: next/image has nothing to optimize. */}
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      {source && <img alt="" src={source} className="h-full w-full object-contain" />}
+      {source && <img alt="" src={source} draggable={false} className="pointer-events-none h-full w-full object-contain" />}
     </span>
   );
 }

@@ -8,8 +8,12 @@ import { card } from "@/features/ui/kit";
 
 const ZOOM_STEPS = [0.05, 0.1, 0.25, 0.33, 0.5, 0.67, 0.75, 1, 1.25, 1.5, 2, 3, 4, 6, 8, 12, 16, 24, 32];
 
-/** Object count and zoom, at the bottom left. */
-export function ZoomIsland({ engine, raised }: { engine: DrawingEngine; raised: boolean }) {
+/** Object count and zoom. */
+export function ZoomIsland({ engine, className, compact }: {
+  engine: DrawingEngine; className: string;
+  /** Phones drop the object count. */
+  compact: boolean;
+}) {
   const state = useEngineState(engine);
   const [draft, setDraft] = useState<string | null>(null);
   const percent = Math.round(state.zoom * 100);
@@ -29,8 +33,8 @@ export function ZoomIsland({ engine, raised }: { engine: DrawingEngine; raised: 
   const button = "flex h-8 w-8 items-center justify-center rounded-xl hover:bg-zinc-100";
 
   return (
-    <div className={`absolute bottom-3 z-20 transition-[left] duration-200 ${raised ? "left-8" : "left-3"} flex h-11 items-center gap-1 px-1.5 text-[13px] ${card}`}>
-        <span className="px-2 tabular-nums text-zinc-500">{state.objectCount} objects</span>
+    <div data-dock="zoom" className={`anim-in z-20 ${className} flex h-11 items-center gap-1 px-1.5 text-[13px] ${card}`}>
+        {!compact && <span className="px-2 tabular-nums text-zinc-500">{state.objectCount} objects</span>}
         <button type="button" title="Zoom out" aria-label="Zoom out" onClick={() => step(-1)} className={button}>
           <Minus size={16} />
         </button>
@@ -47,7 +51,7 @@ export function ZoomIsland({ engine, raised }: { engine: DrawingEngine; raised: 
           onChange={(e) => setDraft(e.target.value)}
           onBlur={apply}
           onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-          className="h-8 w-20 rounded-xl bg-zinc-100 text-center font-medium tabular-nums outline-none focus:ring-2 focus:ring-zinc-400"
+          className={`${compact ? "w-14" : "w-20"} h-8 rounded-xl bg-zinc-100 text-center font-medium tabular-nums outline-none focus:ring-2 focus:ring-zinc-400`}
         />
         <button type="button" title="Zoom in" aria-label="Zoom in" onClick={() => step(1)} className={button}>
           <Plus size={16} />

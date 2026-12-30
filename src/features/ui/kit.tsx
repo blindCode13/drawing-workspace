@@ -1,7 +1,7 @@
 "use client";
 
 import { ChevronRight } from "lucide-react";
-import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Floating, usePresence, type Side } from "./motion";
 
@@ -184,12 +184,42 @@ export function Switch({ label, checked, onChange, disabled }: {
   );
 }
 
+/** A card of its own: beside its row where one fits, otherwise under or above the menu it came from. */
 function Submenu({ open, children }: { open: boolean; children: ReactNode }) {
   const { mounted, motion } = usePresence(open);
   if (!mounted) return null;
+  return <SubmenuBody motion={motion}>{children}</SubmenuBody>;
+}
+
+/** Space kept between the card and its row, and between the card and the screen's edge. */
+const GAP = 6;
+const EDGE = 8;
+
+function SubmenuBody({ motion, children }: { motion: string; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [place, setPlace] = useState<{ left: number; top: number } | null>(null);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    const row = element?.parentElement?.getBoundingClientRect();
+    if (!element || !row) return;
+    const { offsetWidth: width, offsetHeight: height } = element;
+    let x = row.right + GAP;
+    let y = row.top - GAP;
+    if (x + width > innerWidth - EDGE) x = row.left - GAP - width;
+    if (x < EDGE) {
+      // Neither side has room (a phone): clear of the whole menu, so none of its rows are hidden.
+      const menu = element.parentElement!.closest('[role="menu"]')?.getBoundingClientRect() ?? row;
+      x = Math.min(menu.left, innerWidth - width - EDGE);
+      y = menu.bottom + GAP;
+      if (y + height > innerHeight - EDGE) y = menu.top - GAP - height;
+    }
+    x = Math.max(EDGE, x);
+    y = Math.max(EDGE, Math.min(y, innerHeight - height - EDGE));
+    setPlace({ left: x - row.left, top: y - row.top });
+  }, []);
   return (
-    <div className="absolute left-full top-0 z-50 -mt-1.5 pl-2">
-      <div role="menu" className={`${motion} origin-top-left min-w-48 p-1.5 ${card}`}>
+    <div ref={ref} className={`absolute z-50 w-max ${place ? "" : "invisible left-0 top-0"}`} style={place ?? undefined}>
+      <div role="menu" className={`${motion} min-w-44 p-1.5 ${card}`}>
         <MenuList>{children}</MenuList>
       </div>
     </div>

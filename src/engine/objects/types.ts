@@ -115,4 +115,14 @@ export interface ImageObject extends BaseObject {
   bounds: Rect;
 }
 
-export type DocObject = StrokeObject | ShapeObject | TextObject | ImageObject;
+/** A typeset equation. `markup` is vector art drawn from `latex`. */
+export interface MathObject extends BaseObject {
+  type: "math";
+  latex: string;
+  markup: string;
+  viewBox: Rect;
+  style: StrokeStyle;
+  bounds: Rect;
+}
+
+export type DocObject = StrokeObject | ShapeObject | TextObject | ImageObject | MathObject;

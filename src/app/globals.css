@@ -11,6 +11,13 @@ body {
     system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 }
 
+/* Phones get the same UI, drawn smaller: every rem-based size follows. Keep in step with useIsMobile. */
+@media (max-width: 640px), (max-height: 500px) and (pointer: coarse) {
+  html {
+    font-size: 14px;
+  }
+}
+
 /* ---- Workspace UI behaviour ---- */
 
 /* The canvas UI is not text content: dragging must never highlight labels. */
@@ -202,6 +209,7 @@ textarea {
 :root[data-theme="dark"] {
   color-scheme: dark;
   --color-white: #2a2a2f;
+  --color-zinc-50: #222226;
   --color-zinc-100: #36363c;
   --color-zinc-200: #43434b;
   --color-zinc-300: #585861;
@@ -340,6 +348,23 @@ textarea,
   top: 100%;
   background: radial-gradient(circle at 0 100%, transparent 11px, var(--color-zinc-200) 11px 12px, var(--color-white) 12px);
 }
+/* The same joins when the panel moves to the left edge. */
+.panel-tabs[data-side="left"] {
+  margin-right: 0;
+  margin-left: -1px;
+}
+.panel-tabs[data-side="left"]::before,
+.panel-tabs[data-side="left"]::after {
+  right: auto;
+  left: 1px;
+}
+.panel-tabs[data-side="left"]::before {
+  background: radial-gradient(circle at 100% 0, transparent 11px, var(--color-zinc-200) 11px 12px, var(--color-white) 12px);
+}
+.panel-tabs[data-side="left"]::after {
+  background: radial-gradient(circle at 100% 100%, transparent 11px, var(--color-zinc-200) 11px 12px, var(--color-white) 12px);
+}
+
 @keyframes ws-rise {
   from { opacity: 0; translate: 0 6px; }
 }
@@ -360,4 +385,42 @@ textarea,
 }
 @keyframes ws-fade-out {
   to { opacity: 0; }
+}
+
+/* The equation field takes the app's colors, in both themes. */
+.math-host math-field {
+  display: block;
+  width: 100%;
+  min-height: 40px;
+  padding: 6px 8px;
+  border: 0;
+  background: transparent;
+  color: var(--color-zinc-900, #18181b);
+  font-size: 19px;
+  outline: none;
+  cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
+  --caret-color: currentColor;
+  --selection-background-color: var(--color-zinc-300);
+  --selection-color: var(--color-zinc-900, #18181b);
+  --contains-highlight-background-color: transparent;
+  --placeholder-color: var(--color-zinc-500);
+  --placeholder-opacity: 1;
+}
+.math-host math-field::part(virtual-keyboard-toggle),
+.math-host math-field::part(menu-toggle) {
+  display: none;
+}
+.math-host math-field::part(placeholder) {
+  background: var(--color-zinc-200);
+  border: 1px dashed var(--color-zinc-500);
+  border-radius: 3px;
+}
+/* On the board it matches the size a committed equation is drawn at. */
+.math-board .math-host math-field {
+  min-height: 0;
+  padding: 0;
+  color: var(--ink, #111827);
+  font-size: 32px;
 }

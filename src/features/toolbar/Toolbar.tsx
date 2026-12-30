@@ -48,6 +48,7 @@ import {
 import { ToolButton } from "./ToolButton";
 import { TOOL_BY_ID } from "./toolCatalog";
 import { useElementSize } from "./useElementSize";
+import { useIsMobile } from "@/features/layout/useIsMobile";
 import { usePresence } from "./usePresence";
 
 /**
@@ -64,9 +65,20 @@ const AUTO_SCROLL_STEP_PX = 14;
 /** Length of the animated size change when squishing/expanding or entering edit mode. */
 const SIZE_ANIMATION_MS = 380;
 
-/** The tool list shows about seven tools, then scrolls. */
-const LIST_MAX_VERTICAL = "max(120px, min(340px, calc(100dvh - 240px)))";
-const LIST_MAX_HORIZONTAL = "max(120px, min(340px, calc(100vw - 260px)))";
+/** The tool list shows the eight default tools, then scrolls. */
+const LIST_MAX_VERTICAL = "max(120px, min(386px, calc(100dvh - 240px)))";
+const PHONE_TOOLS = { vertical: 5, horizontal: 4 };
+const LIST_MAX_HORIZONTAL = "max(120px, min(386px, calc(100vw - 260px)))";
+
+function listLimit(vertical: boolean, mobile: boolean, editing: boolean, phoneLength: number | null) {
+  // Editing needs room to drag tools around.
+  const phone = editing ? "calc(100vw - 110px)" : phoneLength;
+  const size = mobile && phone ? phone : vertical ? LIST_MAX_VERTICAL : LIST_MAX_HORIZONTAL;
+  if (!vertical) return { maxWidth: size };
+  // A phone on its side is too short for all five.
+  if (!mobile) return { maxHeight: size };
+  return { maxHeight: editing ? "calc(100dvh - 180px)" : `min(${typeof size === "number" ? `${size}px` : size}, calc(100dvh - 150px))` };
+}
 
 const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
 
@@ -314,6 +326,9 @@ export function Toolbar({
   const addView = usePresence(addAnchor, EXIT_MS);
   const moreView = usePresence(moreAnchor, EXIT_MS);
   const editView = usePresence(editing ? true : null, EXIT_MS);
+  const mobile = useIsMobile();
+  /** On a phone the list shows five tools upright, four lying flat; the rest scroll. */
+  const [phoneLength, setPhoneLength] = useState<number | null>(null);
   const popoverSlot = popoverView.value
     ? toolbar.slots.find((slot) => slot.id === popoverView.value?.slotId)
     : undefined;
@@ -488,6 +503,13 @@ export function Toolbar({
     });
     flip.current = { layoutKey, offsets: next };
   }, [renderedKey, layoutKey]);
+
+  useLayoutEffect(() => {
+    const items = contentRef.current?.querySelectorAll<HTMLElement>("[data-slot-id]");
+    const last = items?.[Math.min(vertical ? PHONE_TOOLS.vertical : PHONE_TOOLS.horizontal, items.length) - 1];
+    const length = last && (vertical ? last.offsetTop + last.offsetHeight : last.offsetLeft + last.offsetWidth);
+    setPhoneLength(length || null);
+  }, [renderedKey, layoutKey, vertical, mobile]);
 
   // Escape leaves edit mode.
   useEffect(() => {
@@ -756,7 +778,8 @@ export function Toolbar({
     if (current.mode === "pending") {
       if (
         Math.hypot(event.clientX - current.x, event.clientY - current.y) <=
-        HOLD_MOVE_TOLERANCE_PX
+        // A resting finger wanders more than a mouse.
+        (current.pointerType === "touch" ? HOLD_MOVE_TOLERANCE_PX * 2 : HOLD_MOVE_TOLERANCE_PX)
       )
         return;
       if (current.timer) clearTimeout(current.timer);
@@ -764,14 +787,10 @@ export function Toolbar({
 
       if (current.right) {
         beginBarDrag(); // right-drag moves the whole bar
-      } else if (
-        current.pointerType !== "touch" &&
-        current.fromList &&
-        canScrollList()
-      ) {
+      } else if (current.fromList && canScrollList()) {
         beginScrollDrag(current); // moving before the hold completes scrolls the list
       } else {
-        current.mode = "none"; // touch scrolls natively
+        current.mode = "none";
       }
       return;
     }
@@ -922,7 +941,7 @@ export function Toolbar({
             onContextMenu={(event) => event.preventDefault()}
           />
           <div
-            className={`pointer-events-none absolute left-1/2 z-30 -translate-x-1/2 rounded-full bg-zinc-900 px-4 py-2 text-xs font-medium text-white shadow-lg ${
+            className={`pointer-events-none absolute left-1/2 z-30 w-max max-w-[92vw] -translate-x-1/2 text-center rounded-2xl bg-zinc-900 px-4 py-2 text-xs font-medium text-white shadow-lg ${
               side === "bottom" ? "bottom-5" : "top-5"
             } ${editView.closing ? "anim-fade-out" : "anim-fade-in"}`}
           >
@@ -947,7 +966,7 @@ export function Toolbar({
             event.preventDefault();
           }
         }}
-        className={`absolute z-30 select-none ${dragging || reorder ? "cursor-grabbing" : ""}`}
+        className={`absolute z-30 touch-none select-none [-webkit-touch-callout:none] [&_*]:touch-none ${dragging || reorder ? "cursor-grabbing" : ""}`}
         style={{
           left: position.x,
           top: position.y,
@@ -977,11 +996,7 @@ export function Toolbar({
                   ? "overflow-y-auto overflow-x-hidden"
                   : "overflow-x-auto overflow-y-hidden"
               }`}
-              style={
-                vertical
-                  ? { maxHeight: LIST_MAX_VERTICAL }
-                  : { maxWidth: LIST_MAX_HORIZONTAL }
-              }
+              style={listLimit(vertical, mobile, editing, collapsed ? null : phoneLength)}
             >
               <div
                 ref={contentRef}

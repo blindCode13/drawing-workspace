@@ -607,7 +607,7 @@ export class SelectTool implements Tool {
     const text = gesture.initial.size === 1 && this.singleText();
     const picture =
       gesture.initial.size === 1 &&
-      this.ctx.selection.getObjects(this.ctx.page)[0]?.type === "image";
+      ["image", "math"].includes(this.ctx.selection.getObjects(this.ctx.page)[0]?.type ?? "");
     if (
       gesture.shift ||
       (text && handle.sy !== 0) ||

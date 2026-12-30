@@ -38,6 +38,9 @@ export interface PointerInputHandler {
   /** Pointer travel in screen pixels since the previous pan event. */
   onPan(dx: number, dy: number): void;
   onPanEnd(): void;
+  /** Two fingers moved: the point between them, how far it travelled, and the change in spread. */
+  onPinch(x: number, y: number, dx: number, dy: number, factor: number): void;
+  onPinchEnd(): void;
   onContextMenu(x: number, y: number): void;
   onDoubleClick(x: number, y: number): void;
 }

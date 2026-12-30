@@ -1,5 +1,5 @@
-import { WorkspaceShell } from "@/components/workspace/WorkspaceShell";
+import { Dashboard } from "@/features/dashboard/Dashboard";
 
 export default function HomePage() {
-  return <WorkspaceShell />;
+  return <Dashboard />;
 }

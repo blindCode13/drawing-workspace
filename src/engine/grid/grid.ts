@@ -1,4 +1,5 @@
 import type { Vec2 } from "../geometry/types";
+import { GRAPH_UNIT } from "../graph/types";
 import type { GridSettings } from "./types";
 
 const NS = "http://www.w3.org/2000/svg";
@@ -24,7 +25,9 @@ function niceStep(value: number): number {
 
 /** Cell size in document units at this zoom, and how many cells make a bold one. */
 export function gridStep(grid: GridSettings, zoom: number): { step: number; major: number } {
-  if (isAxisGraph(grid)) return { step: niceStep(80 / zoom) / 5, major: 5 };
+  // With axes, spacing is a round number of graph units: 0, 1, 2, 3 at 100% zoom.
+  if (isAxisGraph(grid)) return { step: (niceStep(80 / (zoom * GRAPH_UNIT)) / 5) * GRAPH_UNIT, major: 5 };
+  if (grid.type === "radial" && grid.axis) return { step: niceStep(48 / (zoom * GRAPH_UNIT)) * GRAPH_UNIT, major: 0 };
   let step = grid.size;
   if (grid.dynamic) step *= 2 ** Math.ceil(Math.log2(16 / (grid.size * zoom)));
   else while (step * zoom < 8) step *= 5; // never a solid wash when zoomed far out
@@ -158,7 +161,7 @@ export function buildGrid(grid: GridSettings, view: GridView): SVGGElement {
 
   const label = (x: number, y: number, text: string, anchor: string) => {
     const element = node("text", {
-      x, y, "text-anchor": anchor, "font-size": 11, "font-family": "sans-serif",
+      x, y, "text-anchor": anchor, "font-size": 14, "font-weight": 500, "font-family": "sans-serif",
       "stroke-width": 3, "paint-order": "stroke",
     }, text);
     element.style.fill = "var(--grid-text, #52525b)";
@@ -183,7 +186,7 @@ export function buildGrid(grid: GridSettings, view: GridView): SVGGElement {
     if (grid.axis) {
       stroke(`M0 ${panY}H${width}M${panX} 0V${height}`, true, 1.5);
       const every = Math.max(1, Math.ceil(48 / spacing));
-      for (const i of range(panX, spacing, width)) if (i && i % every === 0) label(panX + i * spacing, panY + 14, formatNumber(Math.abs(i * step)), "middle");
+      for (const i of range(panX, spacing, width)) if (i && i % every === 0) label(panX + i * spacing, panY + 17, formatNumber(Math.abs(i * step) / GRAPH_UNIT), "middle");
     }
     return group;
   }
@@ -208,11 +211,11 @@ export function buildGrid(grid: GridSettings, view: GridView): SVGGElement {
   if (isAxisGraph(grid)) {
     stroke(`M0 ${Math.round(panY) + 0.5}H${width}M${Math.round(panX) + 0.5} 0V${height}`, true, 2);
     // Labels stay on screen when their axis has scrolled away.
-    const labelY = Math.min(Math.max(panY + 14, 14), height - 6);
+    const labelY = Math.min(Math.max(panY + 17, 17), height - 6);
     const labelX = Math.min(Math.max(panX - 6, 40), width - 8);
-    for (const i of columns) if (i % major === 0 && i !== 0) label(panX + i * spacing, labelY, formatNumber(i * step), "middle");
-    for (const j of rows) if (j % major === 0 && j !== 0) label(labelX, panY + j * spacing + 4, formatNumber(-j * step), "end");
-    label(panX - 6, panY + 14, "0", "end");
+    for (const i of columns) if (i % major === 0 && i !== 0) label(panX + i * spacing, labelY, formatNumber((i * step) / GRAPH_UNIT), "middle");
+    for (const j of rows) if (j % major === 0 && j !== 0) label(labelX, panY + j * spacing + 4, formatNumber((-j * step) / GRAPH_UNIT), "end");
+    label(panX - 6, panY + 17, "0", "end");
     label(width - 8, Math.min(Math.max(panY - 8, 14), height - 8), "x", "end");
     label(Math.min(Math.max(panX + 10, 10), width - 14), 14, "y", "start");
   }

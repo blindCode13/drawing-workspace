@@ -21,6 +21,7 @@ export const ACTIONS = [
   { id: "lasso", label: "Lasso", keys: "L" },
   { id: "hand", label: "Hand", keys: "H" },
   { id: "text", label: "Text", keys: "T" },
+  { id: "equation", label: "Equation", keys: "M" },
   { id: "shape", label: "Shape", keys: "S" },
 ] as const;
 
@@ -29,12 +30,14 @@ export type ActionId = (typeof ACTIONS)[number]["id"];
 export interface Settings {
   theme: "light" | "dark";
   rulers: boolean;
-  /** Side panel width in px, and whether its rows show previews. */
-  panelWidth: number;
+  /** Side panel width as a share of the window, and whether its rows show previews. */
+  panelShare: number;
   thumbnails: boolean;
   showHistory: boolean;
   modifiers: Modifiers;
   shortcuts: Partial<Record<ActionId, string>>;
+  /** Where the equation keyboard sits, once the user has moved or resized it. */
+  keyboard: { width: number; height: number; x: number; y: number | null };
   profile: { name: string; color: string };
 }
 
@@ -42,11 +45,12 @@ const KEY = "workspace-settings";
 const DEFAULTS: Settings = {
   theme: "light",
   rulers: false,
-  panelWidth: 272,
+  panelShare: 0.3,
   thumbnails: true,
   showHistory: true,
   modifiers: { ratio: "shiftKey", center: "altKey", multi: "ctrlKey" },
   shortcuts: {},
+  keyboard: { width: 760, height: 292, x: 0, y: null },
   profile: { name: "", color: "#6c63ff" },
 };
 

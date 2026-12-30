@@ -1,5 +1,9 @@
+import type { Rect } from "../geometry/types";
 import { boundsOfPoints } from "../geometry/math";
 import { getWorldCorners } from "../objects/geometry";
+import type { Analysis } from "../graph/analyze";
+import { buildGraphs } from "../graph/render";
+import type { GraphExpression } from "../graph/types";
 import { buildGrid } from "../grid/grid";
 import type { GridSettings } from "../grid/types";
 import type { DocObject } from "../objects/types";
@@ -12,10 +16,14 @@ export interface SvgRequest {
   objects: readonly DocObject[];
   /** Export exactly this page area; otherwise fit the objects. */
   page: { width: number; height: number } | null;
+  /** Without a page size: an area that must be included, such as the graph on screen. */
+  area?: Rect;
   /** null leaves the background transparent. */
   background: string | null;
   defs: Element | null;
   padding?: number;
+  /** Plotted equations to include. */
+  graphs?: { list: readonly GraphExpression[]; analyses: ReadonlyMap<string, Analysis> };
   /** Draw this grid in. */
   grid?: GridSettings;
   /** Draw rulers around the picture. */
@@ -35,12 +43,16 @@ const element = (name: string, attributes: Record<string, string | number>) => {
 };
 
 /** A standalone SVG of a page, a whole drawing or a few objects. */
-export function exportSvg({ objects, page, background, defs, padding = 32, grid, guides }: SvgRequest): SvgResult {
+export function exportSvg({ objects, page, background, defs, padding = 32, grid, guides, graphs, area }: SvgRequest): SvgResult {
   const visible = objects.filter((o) => o.visible);
   let box = page ? { x: 0, y: 0, ...page } : null;
   if (!box) {
     const all = visible.length ? boundsOfPoints(visible.flatMap(getWorldCorners)) : { x: 0, y: 0, width: 800, height: 600 };
     box = { x: all.x - padding, y: all.y - padding, width: all.width + padding * 2, height: all.height + padding * 2 };
+  }
+  if (!page && area) {
+    const drawn = visible.length ? [box] : [];
+    box = boundsOfPoints([...drawn, area].flatMap((r) => [{ x: r.x, y: r.y }, { x: r.x + r.width, y: r.y + r.height }]));
   }
   const ruler = guides ? RULER : 0;
   const width = Math.max(1, box.width + ruler);
@@ -53,6 +65,15 @@ export function exportSvg({ objects, page, background, defs, padding = 32, grid,
     lines.setAttribute("transform", `translate(${box.x} ${box.y})`);
     const clip = element("svg", { x: box.x, y: box.y, width: box.width, height: box.height, viewBox: `${box.x} ${box.y} ${box.width} ${box.height}` });
     clip.append(lines);
+    svg.append(clip);
+  }
+  if (graphs) {
+    // Curves are computed at 1 board px = 1 output px, inside the exported area only.
+    const view = { zoom: 1, panX: -box.x, panY: -box.y, width: box.width, height: box.height };
+    const layer = buildGraphs(graphs.list, graphs.analyses, view);
+    layer.setAttribute("transform", `translate(${box.x} ${box.y})`);
+    const clip = element("svg", { x: box.x, y: box.y, width: box.width, height: box.height, viewBox: `${box.x} ${box.y} ${box.width} ${box.height}` });
+    clip.append(layer);
     svg.append(clip);
   }
   svg.append(...visible.map(buildElement));

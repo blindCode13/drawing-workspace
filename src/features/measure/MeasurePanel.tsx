@@ -41,7 +41,11 @@ const chip = "flex-1 rounded-lg border border-zinc-200 py-1.5 text-xs text-zinc-
 const heading = "text-[11px] font-semibold uppercase tracking-wide text-zinc-400";
 
 /** Size and rotation of the selection: a summary pill that opens into editable values. */
-export function MeasurePanel({ engine }: { engine: DrawingEngine }) {
+export function MeasurePanel({ engine, place }: {
+  engine: DrawingEngine;
+  /** Moves to the bottom when the toolbar takes the top. */
+  place: "top" | "bottom";
+}) {
   const state = useEngineState(engine);
   const { textDraft, selectionKey } = state;
   // Remember the last values, so the panel can fade away after deselecting.
@@ -74,7 +78,10 @@ export function MeasurePanel({ engine }: { engine: DrawingEngine }) {
   };
 
   return (
-    <div className={`${whole.motion} absolute left-1/2 top-3 z-20 flex -translate-x-1/2 flex-col items-center gap-2`}>
+    // At the bottom the column is reversed, so the values still open into the screen.
+    <div key={place} className={`${whole.motion} absolute left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 ${
+      place === "top" ? "top-3 flex-col max-sm:top-16" : "bottom-3 flex-col-reverse max-sm:bottom-16"
+    }`}>
       <button
         type="button"
         aria-expanded={open}
@@ -89,7 +96,7 @@ export function MeasurePanel({ engine }: { engine: DrawingEngine }) {
       </button>
 
       {panel.mounted && (
-        <div className={`${panel.motion} origin-top flex w-72 flex-col gap-3 rounded-2xl border border-zinc-200 bg-white p-4 shadow-xl`}>
+        <div className={`${panel.motion} ${place === "top" ? "origin-top" : "origin-bottom"} flex max-h-[70dvh] w-72 flex-col overflow-y-auto gap-3 rounded-2xl border border-zinc-200 bg-white p-4 shadow-xl`}>
           <div className="flex items-center justify-between">
             <span className={heading}>Measurement</span>
             <span className="flex rounded-lg bg-zinc-100 p-0.5">

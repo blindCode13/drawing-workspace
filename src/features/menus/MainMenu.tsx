@@ -1,13 +1,15 @@
 "use client";
 
 import {
-  Copy, Download, FilePlus2, Keyboard, LayoutGrid, Maximize, MoreVertical, Moon, Ruler,
-  Settings2, SquareDashed, Sun, Trash2, Undo2, Upload, User,
+  ChevronLeft, Download, Keyboard, LayoutGrid, Maximize, MoreVertical, Moon, Ruler,
+  Settings2, SquareDashed, Sun, Undo2, User,
 } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { readBoardFile, type DrawingEngine } from "@/engine";
-import { createBoard, deleteCurrentBoard, openBoard, readBoards, renameBoard } from "@/features/boards/boards";
+import type { DrawingEngine } from "@/engine";
+import { renameBoard, useBoards } from "@/features/boards/boards";
 import { openExport } from "@/features/export/exportStore";
+import type { Corner } from "@/features/layout/arrange";
 import { useSettings, updateSettings } from "@/features/settings/settings";
 import { useEngineState } from "@/features/tools/useDrawingEngine";
 import { card, MenuList, MenuRow } from "@/features/ui/kit";
@@ -16,21 +18,18 @@ import { PageSetupDialog, ProfileDialog, ShortcutsDialog } from "./Dialogs";
 
 type Open = "page" | "shortcuts" | "profile" | null;
 
-/** Board name with the Board, View and Preferences menus. */
-export function MainMenu({ engine }: { engine: DrawingEngine }) {
+/** Board name with the Board, View and Preferences menus. Boards are managed on the dashboard. */
+export function MainMenu({ engine, boardId, corner, compact }: {
+  engine: DrawingEngine; boardId: string; corner: Corner;
+  /** Phones drop the app name. */
+  compact: boolean;
+}) {
   const state = useEngineState(engine);
   const settings = useSettings();
   const [open, setOpen] = useState(false);
   const [dialog, setDialog] = useState<Open>(null);
-  const [boards, setBoards] = useState({ current: "main", list: [{ id: "main", name: "Board 1" }] });
-  const [error, setError] = useState("");
   const ref = useRef<HTMLDivElement>(null);
-  const picker = useRef<HTMLInputElement>(null);
   const menu = usePresence(open);
-  useEffect(() => {
-    const frame = requestAnimationFrame(() => setBoards(readBoards()));
-    return () => cancelAnimationFrame(frame);
-  }, []);
   useEffect(() => {
     if (!open) return;
     const close = (event: PointerEvent) => {
@@ -38,69 +37,51 @@ export function MainMenu({ engine }: { engine: DrawingEngine }) {
     };
     window.addEventListener("pointerdown", close);
     return () => window.removeEventListener("pointerdown", close);
-  }, [engine, open]);
+  }, [open]);
 
-  const name = boards.list.find((b) => b.id === boards.current)?.name ?? "Board";
+  const name = useBoards()?.find((b) => b.id === boardId)?.name ?? "Board";
   const show = (d: Open) => {
     setOpen(false);
     setDialog(d);
   };
-  const importBoard = (file: File | undefined) => {
-    if (!file) return;
-    setError("");
-    file
-      .text()
-      .then((text) => {
-        const board = readBoardFile(JSON.parse(text));
-        // Imported as a new board, so the open one is left as it is.
-        return createBoard(JSON.stringify(board), board.name ?? file.name.replace(/\.json$/i, ""));
-      })
-      .catch((e: Error) => setError(e instanceof SyntaxError ? "That file isn't valid JSON." : e.message || "Import failed"));
-  };
   const initial = settings.profile.name.trim()[0]?.toUpperCase();
+  // The menu opens away from the corner it sits in.
+  const right = corner.endsWith("right");
+  const up = corner.startsWith("bottom");
 
   return (
     <div ref={ref} className="pointer-events-auto relative">
-      <div className={`flex h-11 items-center gap-2 pl-3 pr-1.5 ${card}`}>
-        {initial && (
+      <div className={`flex h-11 items-center gap-2 px-1.5 ${card}`}>
+        <Link href="/" aria-label="All boards" title="All boards"
+          className="flex h-8 w-8 items-center justify-center rounded-xl hover:bg-zinc-100">
+          <ChevronLeft size={17} />
+        </Link>
+        {initial && !compact && (
           <span className="flex h-7 w-7 items-center justify-center rounded-full text-xs font-semibold text-[#fff]" style={{ background: settings.profile.color }}>
             {initial}
           </span>
         )}
-        <span className="text-sm font-semibold tracking-tight">Drawing Workspace</span>
-        <span className="text-xs text-zinc-400">{name}</span>
+        {!compact && <span className="text-sm font-semibold tracking-tight">Drawing Workspace</span>}
+        <span className={`truncate ${compact ? "max-w-24 text-[13px] font-medium" : "max-w-40 text-xs text-zinc-400"}`}>{name}</span>
         <button type="button" aria-label="Menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}
           className="flex h-8 w-8 items-center justify-center rounded-xl hover:bg-zinc-100">
           <MoreVertical size={16} />
         </button>
       </div>
-      {error && <p role="alert" className={`mt-2 px-3 py-2 text-xs text-red-500 ${card}`}>{error}</p>}
-
       {menu.mounted && (
         <MenuList>
-        <div role="menu" className={`${menu.motion} origin-top-left absolute left-0 top-13 z-50 w-52 p-1.5 ${card}`}>
+        <div role="menu" className={`${menu.motion} absolute z-50 w-52 max-sm:w-44 p-1.5 ${card} ${right ? "right-0" : "left-0"} ${up ? "bottom-13" : "top-13"} ${
+          up ? (right ? "origin-bottom-right" : "origin-bottom-left") : right ? "origin-top-right" : "origin-top-left"
+        }`}>
           <MenuRow icon={<LayoutGrid size={15} />} label="Board">
-            <MenuRow icon={<LayoutGrid size={15} />} label="Boards">
-              <div className="px-1.5 pb-1.5">
-                <input aria-label="Board name" defaultValue={name} key={name}
-                  onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-                  onBlur={(e) => {
-                    if (!e.target.value.trim()) return;
-                    renameBoard(e.target.value.trim());
-                    setBoards(readBoards());
-                  }}
-                  className="h-8 w-full rounded-lg bg-zinc-100 px-2 text-[13px] outline-none focus:ring-2 focus:ring-zinc-400" />
-              </div>
-              {boards.list.map((b) => (
-                <MenuRow key={b.id} label={b.name} hint={b.id === boards.current ? "✓" : ""} onClick={() => b.id !== boards.current && openBoard(b.id)} />
-              ))}
-              <MenuRow icon={<Trash2 size={15} />} label="Delete this board" danger disabled={boards.list.length < 2} onClick={() => void deleteCurrentBoard()} />
-            </MenuRow>
-            <MenuRow icon={<FilePlus2 size={15} />} label="Create another" onClick={() => void createBoard()} />
+            <div className="px-1.5 pb-1.5">
+              <input aria-label="Board name" defaultValue={name} key={name} size={1}
+                onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+                onBlur={(e) => renameBoard(boardId, e.target.value)}
+                className="h-8 w-full rounded-lg bg-zinc-100 px-2 text-[13px] outline-none focus:ring-2 focus:ring-zinc-400" />
+            </div>
             <MenuRow icon={<SquareDashed size={15} />} label="Page setup" onClick={() => show("page")} />
-            <MenuRow icon={<Upload size={15} />} label="Import board" onClick={() => { setOpen(false); picker.current?.click(); }} />
             <MenuRow icon={<Download size={15} />} label="Export board" onClick={() => { setOpen(false); openExport({ scope: "board" }); }} />
-            <MenuRow icon={<Copy size={15} />} label="Duplicate" onClick={() => void createBoard(JSON.stringify(engine.exportDocument()))} />
           </MenuRow>
 
           <MenuRow icon={<Ruler size={15} />} label="View">
@@ -129,11 +110,6 @@ export function MainMenu({ engine }: { engine: DrawingEngine }) {
       <PageSetupDialog engine={engine} pageId={dialog === "page" ? state.activePageId : null} onClose={() => setDialog(null)} />
       <ShortcutsDialog open={dialog === "shortcuts"} onClose={() => setDialog(null)} />
       <ProfileDialog open={dialog === "profile"} onClose={() => setDialog(null)} />
-      <input ref={picker} type="file" accept=".json,application/json" hidden aria-label="Board file"
-        onChange={(e) => {
-          importBoard(e.target.files?.[0]);
-          e.target.value = "";
-        }} />
     </div>
   );
 }

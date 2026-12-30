@@ -52,3 +52,9 @@ export type {
   ToolId,
 } from "./tools/types";
 export type { ViewportState } from "./viewport/types";
+export { GRAPH_COLORS, GRAPH_UNIT } from "./graph/types";
+export type { GraphExpression, GraphLimits } from "./graph/types";
+export type { Analysis } from "./graph/analyze";
+export type { GraphProbe } from "./graph/probe";
+export type { EquationArt, MathDraft } from "./core/DrawingEngine";
+export type { MathObject } from "./objects/types";

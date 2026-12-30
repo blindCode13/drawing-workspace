@@ -1,3 +1,4 @@
+import type { GraphExpression } from "../graph/types";
 import type { DocObject } from "../objects/types";
 import type { ViewportState } from "../viewport/types";
 
@@ -26,5 +27,7 @@ export interface Page {
   name: string;
   config: PageConfig;
   layers: Layer[];
+  /** Equations on this page. */
+  graphs?: GraphExpression[];
   viewport: ViewportState;
 }

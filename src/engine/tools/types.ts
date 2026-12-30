@@ -1,21 +1,16 @@
 import type { Brush, BrushSettings } from "../brushes/types";
 import type { Layer, Page } from "../document/types";
-import type { Vec2 } from "../geometry/types";
 import type { History } from "../history/History";
 import type { InputSample } from "../input/types";
-import type { DocObject, ShapeKind, ShapeObject } from "../objects/types";
 import type { OverlayModel } from "../rendering/types";
 import type { SelectionState } from "../selection/SelectionState";
+import type { Vec2 } from "../geometry/types";
+import type { DocObject, ShapeKind, ShapeObject } from "../objects/types";
 import type { Viewport } from "../viewport/Viewport";
 
-export type ToolId =
-  | "select"
-  | "lasso"
-  | "hand"
-  | "pen"
-  | "eraser"
-  | "text"
-  | "shape";
+export type ToolId = "select" | "lasso" | "hand" | "pen" | "eraser" | "text" | "equation" | "shape";
+
+/** How the selection tool gathers objects. */
 export type SelectMode = "tap" | "box" | "lasso";
 
 export interface ShapeSettings {
@@ -49,6 +44,8 @@ export interface ToolContext {
   snap(point: Vec2): Vec2;
   /** Opens the text editor at a document point (on existing text if there is some). */
   editText(point: Vec2): void;
+  /** The same for equations. */
+  editEquation(point: Vec2): void;
   /** Switches to the selection tool with this object selected. */
   selectCreated(id: string): void;
   getEraser(): EraserSettings;

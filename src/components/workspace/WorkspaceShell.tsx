@@ -1,6 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { GraphOverlay } from "@/features/graph/GraphOverlay";
+import { BoardEquation } from "@/features/math/BoardEquation";
+import { EquationKeyboard } from "@/features/math/EquationKeyboard";
 import { CropDialog } from "@/features/image/CropDialog";
 import { useImageImport } from "@/features/image/useImageImport";
 import { Appear } from "@/features/ui/motion";
@@ -9,6 +12,8 @@ import { MainMenu } from "@/features/menus/MainMenu";
 import { SidePanel } from "@/features/panels/SidePanel";
 import { MeasurePanel } from "@/features/measure/MeasurePanel";
 import { ContextMenu } from "@/features/menus/ContextMenu";
+import { useArrangement, cornerClass } from "@/features/layout/useArrangement";
+import { useIsMobile } from "@/features/layout/useIsMobile";
 import { useSettings } from "@/features/settings/settings";
 import { TextEditor } from "@/features/text/TextEditor";
 import { SelectionActionBar } from "@/features/tools/SelectionActionBar";
@@ -20,13 +25,14 @@ import { Guides } from "./Guides";
 import { HistoryIsland } from "./HistoryIsland";
 import { ZoomIsland } from "./ZoomIsland";
 
-export function WorkspaceShell() {
-  const engine = useDrawingEngine();
+export function WorkspaceShell({ boardId }: { boardId: string }) {
+  const engine = useDrawingEngine(boardId);
   useWorkspaceShortcuts(engine);
   const containerRef = useRef<HTMLDivElement>(null);
   useImageImport(engine, containerRef);
   const settings = useSettings();
-  const [covered, setCovered] = useState(0);
+  const mobile = useIsMobile();
+  const layout = useArrangement(mobile);
 
   useEffect(() => {
     document.documentElement.dataset.theme = settings.theme;
@@ -41,22 +47,24 @@ export function WorkspaceShell() {
       <Appear show={settings.rulers}>
         <Guides engine={engine} />
       </Appear>
+      <GraphOverlay engine={engine} containerRef={containerRef} />
       <TextEditor engine={engine} />
-      <SelectionActionBar engine={engine} containerRef={containerRef} rightInset={covered} />
+      <BoardEquation engine={engine} />
+      <SelectionActionBar engine={engine} containerRef={containerRef} rightInset={mobile ? 48 : 0} />
 
-      {/* Floating UI. The wrapper ignores pointer events so the canvas stays drawable around the panels. */}
-      <div className={`pointer-events-none absolute inset-x-0 z-30 flex items-start gap-3 p-3 ${settings.rulers ? "left-5 top-5 pr-8" : "top-0"}`}>
-        <MainMenu engine={engine} />
+      {/* The board menu and zoom move out of the toolbar's way; they fade in at their new corner. */}
+      <div key={layout.menu} data-dock="menu" className={`anim-in z-30 w-max has-[[role=menu]]:z-40 ${cornerClass(layout.menu, settings.rulers)}`}>
+        <MainMenu engine={engine} boardId={boardId} corner={layout.menu} compact={mobile} />
       </div>
-
       <Toolbar engine={engine} containerRef={containerRef} />
-      <HistoryIsland engine={engine} show={settings.showHistory} covered={covered} />
-      <ZoomIsland engine={engine} raised={settings.rulers} />
-      <SidePanel engine={engine} onOpenChange={setCovered} />
+      <ZoomIsland key={layout.zoom} engine={engine} compact={mobile} className={cornerClass(layout.zoom, settings.rulers)} />
+      <HistoryIsland engine={engine} show={settings.showHistory} />
+      <SidePanel engine={engine} side={layout.panel} />
       <ExportDialog engine={engine} />
       <CropDialog engine={engine} />
+      <EquationKeyboard />
       <ContextMenu engine={engine} />
-      <MeasurePanel engine={engine} />
+      <MeasurePanel engine={engine} place={layout.measure} />
     </div>
   );
 }

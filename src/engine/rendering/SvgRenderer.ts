@@ -3,6 +3,9 @@ import { isIdentity, toSvgMatrix } from "../geometry/matrix";
 import type { Vec2 } from "../geometry/types";
 import { axisScales } from "../objects/geometry";
 import { outlinePath } from "../strokes/outline";
+import type { Analysis } from "../graph/analyze";
+import { buildGraphs } from "../graph/render";
+import type { GraphExpression } from "../graph/types";
 import { buildGrid } from "../grid/grid";
 import type { GridSettings } from "../grid/types";
 import { paint } from "./paint";
@@ -40,6 +43,7 @@ export class SvgRenderer {
   private pageBorder: SVGRectElement | null = null;
   private gridLayer: SVGGElement | null = null;
   private gridType = "";
+  private graphLayer: SVGGElement | null = null;
   private previewSource: DocObject | null = null;
 
   private readonly layerNodes = new Map<string, SVGGElement>();
@@ -72,6 +76,8 @@ export class SvgRenderer {
     }
     this.gridLayer = document.createElementNS(SVG_NS, "g");
     this.gridLayer.setAttribute("pointer-events", "none");
+    this.graphLayer = document.createElementNS(SVG_NS, "g");
+    this.graphLayer.setAttribute("pointer-events", "none");
     this.pageArea = document.createElementNS(SVG_NS, "path");
     this.pageArea.setAttribute("fill-rule", "evenodd");
     this.pageArea.style.fill = "var(--outside)";
@@ -79,7 +85,7 @@ export class SvgRenderer {
     this.pageBorder.setAttribute("fill", "none");
     this.pageBorder.style.stroke = "var(--page-edge)";
     this.pageBorder.setAttribute("stroke-width", "2");
-    svg.replaceChildren(defs, this.pageArea, this.pageBorder, this.gridLayer, this.viewportGroup, this.overlayGroup);
+    svg.replaceChildren(defs, this.pageArea, this.pageBorder, this.gridLayer, this.graphLayer, this.viewportGroup, this.overlayGroup);
   }
 
   detach(): void {
@@ -145,6 +151,12 @@ export class SvgRenderer {
     for (const [k, v] of [["x", x], ["y", y], ["width", w], ["height", h]] as const) {
       this.pageBorder.setAttribute(k, String(v));
     }
+  }
+
+  renderGraphs(graphs: readonly GraphExpression[], analyses: ReadonlyMap<string, Analysis>, viewport: ViewportState): void {
+    if (!this.graphLayer || !this.svg) return;
+    const view = { ...viewport, width: this.svg.clientWidth, height: this.svg.clientHeight };
+    this.graphLayer.replaceChildren(buildGraphs(graphs, analyses, view));
   }
 
   renderGrid(viewport: ViewportState, grid: GridSettings | null): void {
@@ -345,6 +357,31 @@ function buildEdged(object: ShapeObject): SVGElement {
   return group;
 }
 
+const SAFE_TAGS = new Set(["g", "path", "rect", "line", "svg", "text"]);
+const SAFE_ATTRIBUTES = new Set([
+  "d", "transform", "x", "y", "width", "height", "x1", "y1", "x2", "y2", "viewbox", "fill", "stroke",
+  "stroke-width", "stroke-dasharray", "stroke-linecap", "font-size", "font-family",
+]);
+
+/** Equation art may come from an imported file: keep only plain drawing elements and attributes. */
+function safeMarkup(markup: string): Node[] {
+  const parsed = new DOMParser().parseFromString(`<svg xmlns="${SVG_NS}">${markup}</svg>`, "image/svg+xml");
+  const clean = (node: Element): void => {
+    for (const child of [...node.children]) {
+      if (!SAFE_TAGS.has(child.localName)) child.remove();
+      else clean(child);
+    }
+    for (const attribute of [...node.attributes]) {
+      const name = attribute.name.toLowerCase();
+      if (!SAFE_ATTRIBUTES.has(name) || /url\(|javascript:/i.test(attribute.value)) node.removeAttribute(attribute.name);
+    }
+  };
+  const root = parsed.documentElement;
+  if (root.querySelector("parsererror")) return [];
+  clean(root);
+  return [...root.childNodes].map((n) => document.importNode(n, true));
+}
+
 let maskCount = 0;
 
 /** Builds the element; partially erased objects are wrapped with a mask. */
@@ -390,6 +427,17 @@ function buildShape(object: DocObject): SVGElement {
   }
   let element: SVGElement;
   switch (object.type) {
+    case "math": {
+      const { bounds, viewBox, markup, style } = object;
+      element = document.createElementNS(SVG_NS, "svg");
+      for (const [k, v] of Object.entries({
+        x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height, preserveAspectRatio: "none",
+        viewBox: `${viewBox.x} ${viewBox.y} ${viewBox.width} ${viewBox.height}`, overflow: "visible",
+      })) element.setAttribute(k, String(v));
+      element.style.color = paint(style.color);
+      element.append(...safeMarkup(markup));
+      break;
+    }
     case "image": {
       const { bounds, crop, natural, src } = object;
       // A nested viewport shows just the cropped part.
@@ -452,7 +500,7 @@ function buildShape(object: DocObject): SVGElement {
       break;
     }
   }
-  if (object.type === "image") {
+  if (object.type === "image" || object.type === "math") {
     const wrapper = document.createElementNS(SVG_NS, "g");
     wrapper.append(element);
     element = wrapper;

@@ -1,9 +1,11 @@
 "use client";
 
+import { useIsMobile } from "@/features/layout/useIsMobile";
+import { useWindowWidth } from "@/features/layout/useWindowWidth";
 import {
   ArrowDownToLine, ArrowUpToLine, ChevronRight, ClipboardPaste, Copy, CopyPlus, Download, Eye, EyeOff,
   FileText, Grid3x3, Image as ImageIcon, Layers, Lock, LockOpen, MoreHorizontal, Pencil, Plus, Settings2,
-  Shapes, Trash2, Type, PenTool, X,
+  Shapes, Sigma, Trash2, Type, PenTool, X,
 } from "lucide-react";
 import {
   useEffect, useState, type DragEvent, type MouseEvent, type PointerEvent, type ReactNode,
@@ -15,19 +17,26 @@ import { updateSettings, useSettings } from "@/features/settings/settings";
 import { useEngineState } from "@/features/tools/useDrawingEngine";
 import { card, MenuList, MenuRow, useClickPanel } from "@/features/ui/kit";
 import { Collapsible, Floating, type Anchor } from "@/features/ui/motion";
+import { GraphPanel } from "@/features/graph/GraphPanel";
 import { GridPanel } from "./GridPanel";
 import { Thumbnail } from "./Thumbnail";
 
-type Tab = "layers" | "pages" | "grid";
+type Tab = "layers" | "pages" | "grid" | "graph";
+
+const FxIcon = ({ size = 18 }: { size?: number }) => (
+  <span aria-hidden className="font-serif italic leading-none" style={{ fontSize: size - 2 }}>f(x)</span>
+);
 
 const TABS = [
   { id: "layers", label: "Layers", Icon: Layers },
   { id: "pages", label: "Pages", Icon: FileText },
   { id: "grid", label: "Grid", Icon: Grid3x3 },
+  { id: "graph", label: "Graph", Icon: FxIcon },
 ] as const;
 
-const MIN_WIDTH = 240;
-const maxWidth = () => Math.max(MIN_WIDTH, Math.round(innerWidth * 0.25));
+const SHARE = { min: 0.1, max: 0.5 };
+/** Phones have no room for a share of the screen: the panel is a fixed sheet beside its tabs. */
+const PHONE_WIDTH = 256;
 
 /** A right-click menu to show: where the pointer was, and what it offers. */
 interface Context {
@@ -194,7 +203,7 @@ function PageList({ engine, context }: { engine: DrawingEngine; context: OpenCon
   );
 }
 
-const TYPE_ICONS = { stroke: PenTool, shape: Shapes, text: Type, image: ImageIcon };
+const TYPE_ICONS = { stroke: PenTool, shape: Shapes, text: Type, image: ImageIcon, math: Sigma };
 
 /** Layers, each opening to its objects, stacked as on the page: top first. */
 function LayerList({ engine, context, collapsed, setCollapsed }: {
@@ -222,6 +231,8 @@ function LayerList({ engine, context, collapsed, setCollapsed }: {
         <MenuRow icon={<CopyPlus size={15} />} label="Duplicate" onClick={then(() => engine.duplicateLayer(layer.id))} />
         <MenuRow icon={layer.locked ? <LockOpen size={15} /> : <Lock size={15} />} label={layer.locked ? "Unlock" : "Lock"}
           onClick={then(() => engine.updateLayer(layer.id, { locked: !layer.locked }))} />
+        <MenuRow icon={layer.visible ? <EyeOff size={15} /> : <Eye size={15} />} label={layer.visible ? "Hide" : "Show"}
+          onClick={then(() => engine.updateLayer(layer.id, { visible: !layer.visible }))} />
         <DeleteRow disabled={layers.length < 2} onDelete={then(() => engine.deleteLayer(layer.id))} />
       </>
     );
@@ -274,16 +285,16 @@ function LayerList({ engine, context, collapsed, setCollapsed }: {
                 onClick={(e) => { e.stopPropagation(); setCollapsed(open ? [...collapsed, layer.id] : collapsed.filter((id) => id !== layer.id)); }}>
                 <ChevronRight size={14} className={`transition-transform ${open ? "rotate-90" : ""}`} />
               </button>
-              {thumbnails && <Thumbnail engine={engine} pageId={activePageId} layerId={layer.id} className="h-8 w-10 shrink-0" />}
+              {thumbnails && <Thumbnail engine={engine} pageId={activePageId} layerId={layer.id} className="h-8 w-10 shrink-0 @max-[11rem]:hidden" />}
               <span className="flex min-w-0 flex-1 items-center" onDoubleClick={() => setRenaming(layer.id)}>
                 <Name value={layer.name} editing={renaming === layer.id} dim={!layer.visible}
                   onDone={(name) => { engine.updateLayer(layer.id, { name }); setRenaming(null); }} />
               </span>
-              <button type="button" aria-label={layer.locked ? "Unlock layer" : "Lock layer"} className={iconButton}
+              <button type="button" aria-label={layer.locked ? "Unlock layer" : "Lock layer"} className={`${iconButton} @max-[11rem]:hidden`}
                 onClick={(e) => { e.stopPropagation(); engine.updateLayer(layer.id, { locked: !layer.locked }); }}>
                 {layer.locked ? <Lock size={13} /> : <LockOpen size={13} className="opacity-30" />}
               </button>
-              <button type="button" aria-label={layer.visible ? "Hide layer" : "Show layer"} className={iconButton}
+              <button type="button" aria-label={layer.visible ? "Hide layer" : "Show layer"} className={`${iconButton} @max-[11rem]:hidden`}
                 onClick={(e) => { e.stopPropagation(); engine.updateLayer(layer.id, { visible: !layer.visible }); }}>
                 {layer.visible ? <Eye size={14} /> : <EyeOff size={14} />}
               </button>
@@ -340,20 +351,26 @@ function LayerList({ engine, context, collapsed, setCollapsed }: {
  * A panel docked to the right edge with its tabs grown out of its side. Closed, it slides away
  * and leaves the tabs on the screen edge.
  */
-export function SidePanel({ engine, onOpenChange }: { engine: DrawingEngine; onOpenChange: (covered: number) => void }) {
+export function SidePanel({ engine, side }: {
+  engine: DrawingEngine;
+  /** Which edge it lives on; it moves over when the toolbar takes its place. */
+  side: "left" | "right";
+}) {
+  const left = side === "left";
   const state = useEngineState(engine);
   const settings = useSettings();
   const [tab, setTab] = useState<Tab | null>(null);
   const [shown, setShown] = useState<Tab>("layers");
   if (tab && tab !== shown) setShown(tab);
-  const [dragWidth, setDragWidth] = useState<number | null>(null);
+  const [dragShare, setDragShare] = useState<number | null>(null);
+  const mobile = useIsMobile();
+  const windowWidth = useWindowWidth();
   const [menu, setMenu] = useState<Context | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [collapsed, setCollapsed] = useState<string[]>([]);
-  const width = dragWidth ?? settings.panelWidth;
+  const share = Math.min(SHARE.max, Math.max(SHARE.min, dragShare ?? settings.panelShare));
+  const width = mobile ? Math.min(PHONE_WIDTH, windowWidth - 64) : Math.round(share * windowWidth);
   const open = tab !== null;
-
-  useEffect(() => onOpenChange(open ? width + 44 : 0), [open, width, onOpenChange]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -403,6 +420,9 @@ export function SidePanel({ engine, onOpenChange }: { engine: DrawingEngine; onO
         </>
       );
     }
+    if (shown === "graph") {
+      return <MenuRow icon={<Plus size={15} />} label="Add equation" onClick={then(() => void engine.addExpression())} />;
+    }
     return (
       <MenuRow icon={<Grid3x3 size={15} />} label="Show grid" checked={state.showGrid} onClick={then(() => engine.toggleGrid())} />
     );
@@ -411,28 +431,30 @@ export function SidePanel({ engine, onOpenChange }: { engine: DrawingEngine; onO
   const startResize = (event: PointerEvent<HTMLDivElement>) => {
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
-    setDragWidth(width);
+    setDragShare(share);
   };
   const resize = (event: PointerEvent<HTMLDivElement>) => {
-    if (dragWidth === null) return;
-    setDragWidth(Math.round(Math.min(maxWidth(), Math.max(MIN_WIDTH, innerWidth - event.clientX))));
+    if (dragShare === null) return;
+    const wanted = (left ? event.clientX : innerWidth - event.clientX) / innerWidth;
+    setDragShare(Math.min(SHARE.max, Math.max(SHARE.min, wanted)));
   };
   const endResize = () => {
-    if (dragWidth === null) return;
-    updateSettings({ panelWidth: dragWidth });
-    setDragWidth(null);
+    if (dragShare === null) return;
+    updateSettings({ panelShare: dragShare });
+    setDragShare(null);
   };
 
   return (
-    <div className="pointer-events-none absolute bottom-3 right-0 top-3 z-30"
+    <div key={side} className={`anim-tab pointer-events-none absolute bottom-3 top-3 z-30 ${left ? "left-0" : "right-0"}`}
       style={{
         width,
-        maxWidth: `max(${MIN_WIDTH}px, 25vw)`,
-        transform: open ? "none" : "translateX(100%)",
+        transform: open ? "none" : `translateX(${left ? "-" : ""}100%)`,
         transition: "transform 260ms cubic-bezier(0.2, 0.8, 0.2, 1)",
       }}>
       {/* Tabs, fused to the panel's left edge. */}
-      <div className="panel-tabs pointer-events-auto absolute right-full top-1/2 z-10 flex -translate-y-1/2 flex-col gap-1 rounded-l-2xl border border-r-0 border-zinc-200 bg-white p-1.5">
+      <div data-dock="tabs" data-side={side} className={`panel-tabs pointer-events-auto absolute top-1/2 z-10 flex -translate-y-1/2 flex-col gap-1 border border-zinc-200 bg-white p-1.5 ${
+        left ? "left-full rounded-r-2xl border-l-0" : "right-full rounded-l-2xl border-r-0"
+      }`}>
         {TABS.map(({ id, label, Icon }) => (
           <button key={id} type="button" aria-label={label} title={label} aria-pressed={tab === id}
             onClick={() => setTab((current) => (current === id ? null : id))}
@@ -442,18 +464,22 @@ export function SidePanel({ engine, onOpenChange }: { engine: DrawingEngine; onO
         ))}
       </div>
 
-      <aside aria-label={TABS.find((t) => t.id === shown)!.label} inert={!open}
+      <aside data-panel aria-label={TABS.find((t) => t.id === shown)!.label} inert={!open}
         onContextMenu={(e) => context(e, background)}
-        className="pointer-events-auto relative flex h-full flex-col rounded-l-2xl border border-r-0 border-zinc-200 bg-white shadow-xl">
-        <div role="separator" aria-label="Resize panel" aria-orientation="vertical"
-          onPointerDown={startResize} onPointerMove={resize} onPointerUp={endResize} onPointerCancel={endResize}
-          className="group absolute -left-1 bottom-6 top-6 w-2 cursor-col-resize touch-none">
-          <span className="mx-auto block h-full w-0.5 rounded-full group-hover:bg-zinc-400 group-active:bg-zinc-500" />
-        </div>
+        className={`pointer-events-auto relative flex h-full flex-col border border-zinc-200 bg-white shadow-xl ${
+          left ? "rounded-r-2xl border-l-0" : "rounded-l-2xl border-r-0"
+        }`}>
+        {!mobile && (
+          <div role="separator" aria-label="Resize panel" aria-orientation="vertical"
+            onPointerDown={startResize} onPointerMove={resize} onPointerUp={endResize} onPointerCancel={endResize}
+            className={`group absolute bottom-6 top-6 w-2 cursor-col-resize touch-none ${left ? "-right-1" : "-left-1"}`}>
+            <span className="mx-auto block h-full w-0.5 rounded-full group-hover:bg-zinc-400 group-active:bg-zinc-500" />
+          </div>
+        )}
         <header className="flex items-center justify-between border-b border-zinc-200 py-2.5 pl-4 pr-3">
           <h2 className="text-sm font-semibold">
             {TABS.find((t) => t.id === shown)!.label}
-            {shown !== "grid" && (
+            {(shown === "pages" || shown === "layers") && (
               <span className="ml-2 text-xs font-normal text-zinc-400">{shown === "pages" ? state.pages.length : state.layers.length}</span>
             )}
           </h2>
@@ -461,12 +487,13 @@ export function SidePanel({ engine, onOpenChange }: { engine: DrawingEngine; onO
             <X size={15} />
           </button>
         </header>
-        <div key={shown} className="anim-tab flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto overflow-x-hidden p-2">
+        <div key={shown} className="anim-tab @container flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto overflow-x-hidden p-2">
           {shown === "pages" && <PageList engine={engine} context={context} />}
           {shown === "layers" && <LayerList engine={engine} context={context} collapsed={collapsed} setCollapsed={setCollapsed} />}
           {shown === "grid" && <GridPanel engine={engine} />}
+          {shown === "graph" && <GraphPanel engine={engine} active={open} />}
         </div>
-        {shown !== "grid" && (
+        {(shown === "pages" || shown === "layers") && (
           <footer className="border-t border-zinc-200 p-2">
             <button type="button" onClick={() => (shown === "pages" ? engine.addPage() : engine.addLayer())}
               className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-zinc-100 text-[13px] font-medium hover:bg-zinc-200">

@@ -181,6 +181,12 @@ export function dragPlacement(
     top,
     bottom: area.height - (top + bar.height),
   };
+  // A phone leaves a horizontal bar little room to move sideways, so there only the finger itself
+  // reaching a side edge stands the bar up.
+  if (area.width < 640 && orientation === "horizontal") {
+    gaps.left = pointer.x;
+    gaps.right = area.width - pointer.x;
+  }
   const centerX = left + bar.width / 2;
   const centerY = top + bar.height / 2;
   const centerFor = (edge: Edge) => (edge === "top" || edge === "bottom" ? centerX : centerY);

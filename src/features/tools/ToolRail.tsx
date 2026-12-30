@@ -1,6 +1,7 @@
 "use client";
 
 import type { DrawingEngine, ToolId } from "@/engine";
+import { EquationTool } from "@/features/math/EquationTool";
 import { EraserIcon, PenIcon, SelectIcon } from "./icons";
 import { useEngineState } from "./useDrawingEngine";
 
@@ -43,6 +44,7 @@ export function ToolRail({ engine }: { engine: DrawingEngine }) {
           </button>
         );
       })}
+      <EquationTool engine={engine} />
     </nav>
   );
 }

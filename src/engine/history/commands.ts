@@ -1,3 +1,4 @@
+import type { GraphExpression } from "../graph/types";
 import type { Layer } from "../document/types";
 import {
   addObject,
@@ -134,5 +135,50 @@ export class LayersCommand implements Command {
 
   undo(page: Page): void {
     page.layers = [...this.before];
+  }
+}
+
+/** Adds or removes one equation, leaving later edits to the others alone. */
+export class GraphListCommand implements Command {
+  readonly label = "Edit equations";
+
+  constructor(private readonly graph: GraphExpression, private readonly index: number, private readonly adding: boolean) {}
+
+  execute(page: Page): void {
+    this.set(page, this.adding);
+  }
+
+  undo(page: Page): void {
+    this.set(page, !this.adding);
+  }
+
+  private set(page: Page, present: boolean): void {
+    const list = (page.graphs ?? []).filter((g) => g.id !== this.graph.id);
+    if (present) list.splice(this.index, 0, this.graph);
+    page.graphs = list;
+  }
+}
+
+/** Turns a plotted curve into ordinary objects, as one undo step. */
+export class BindOutCommand implements Command {
+  readonly label = "Bind out";
+  private readonly add: AddObjectsCommand;
+
+  constructor(objects: DocObject[], private readonly graphId: string) {
+    this.add = new AddObjectsCommand(objects);
+  }
+
+  execute(page: Page): void {
+    this.add.execute(page);
+    this.plot(page, false);
+  }
+
+  undo(page: Page): void {
+    this.add.undo(page);
+    this.plot(page, true);
+  }
+
+  private plot(page: Page, plotted: boolean): void {
+    page.graphs = page.graphs?.map((g) => (g.id === this.graphId ? { ...g, plotted } : g));
   }
 }

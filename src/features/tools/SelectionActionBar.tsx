@@ -2,7 +2,7 @@
 
 import {
   AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignStartHorizontal,
-  AlignStartVertical, ArrowDownToLine, ArrowUpToLine, Bold, ChevronDown, Copy, CopyPlus, Crop, Download, FlipHorizontal2, FlipVertical2, Group, Italic, Lock,
+  AlignStartVertical, ArrowDownToLine, ArrowUpToLine, Bold, ChevronDown, Copy, CopyPlus, Crop, LineChart, SquarePen, Download, FlipHorizontal2, FlipVertical2, Group, Italic, Lock,
   LockOpen, Minus, MoreVertical, PencilRuler, Plus, Scissors, SlidersHorizontal, TextAlignCenter,
   TextAlignEnd, TextAlignStart, Trash2, Ungroup, UnfoldVertical, type LucideIcon,
 } from "lucide-react";
@@ -231,7 +231,7 @@ export function SelectionActionBar({
       role="toolbar"
       aria-label="Selection options"
       data-vertical={vertical || undefined}
-      className="group/bar absolute z-20 flex w-max items-center gap-0.5 rounded-2xl border border-zinc-200 bg-white p-1.5 shadow-xl data-[vertical]:flex-col"
+      className="group/bar absolute z-20 flex w-max max-sm:max-w-[calc(100vw-4.5rem)] max-sm:overflow-x-auto max-sm:[scrollbar-width:none] max-sm:[&_button]:shrink-0 items-center gap-0.5 rounded-2xl border border-zinc-200 bg-white p-1.5 shadow-xl data-[vertical]:flex-col"
       style={{
         left,
         top,
@@ -383,6 +383,19 @@ export function SelectionActionBar({
           <BarItem label={locked ? "Unlock" : "Lock"} side={side} pressed={locked} onClick={() => engine.toggleLock()}>
             {locked ? <LockOpen size={17} /> : <Lock size={17} />}
           </BarItem>
+          {state.mathId && (
+            <>
+              <BarItem label="Edit equation" side={side} disabled={locked} onClick={() => engine.editEquation(state.mathId!)}>
+                <SquarePen size={17} />
+              </BarItem>
+              <BarItem label="Plot this equation" side={side} onClick={() => {
+                const math = engine.getMath(state.mathId!);
+                if (math) engine.addExpression(math.latex, true);
+              }}>
+                <LineChart size={17} />
+              </BarItem>
+            </>
+          )}
           <BarItem label="Flip horizontal" side={side} disabled={locked} onClick={() => engine.mirror("horizontal")}>
             <FlipHorizontal2 size={17} />
           </BarItem>

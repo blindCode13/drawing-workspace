@@ -1,3 +1,14 @@
+import { TouchPlot } from "../graph/touchPlot";
+import { analyze, type Analysis } from "../graph/analyze";
+import { repin } from "../graph/move";
+import { intersections, residual } from "../graph/intersections";
+import { probe, type GraphProbe } from "../graph/probe";
+import { sample } from "../graph/sample";
+import { GRAPH_COLORS, GRAPH_UNIT, type GraphExpression, type GraphLimits } from "../graph/types";
+import { buildCenterlinePath } from "../strokes/path";
+import { IDENTITY } from "../geometry/matrix";
+import type { MathObject } from "../objects/types";
+import { BindOutCommand, GraphListCommand } from "../history/commands";
 import { isAxisGraph, snapToGridPoint } from "../grid/grid";
 import { DEFAULT_GRID, type GridSettings } from "../grid/types";
 import type { ImageObject } from "../objects/types";
@@ -92,6 +103,9 @@ export interface EngineState {
   /** Font and color of the text being edited or selected, else of the next new text. */
   textStyle: { font: FontSettings; color: string };
   textDraft: TextDraft | null;
+  mathDraft: MathDraft | null;
+  /** A curve point shown under a finger, waiting for a second tap. */
+  graphCursor: GraphProbe | null;
   /** Where to show the context menu (screen px), or null when closed. */
   contextMenu: { x: number; y: number; onObject: boolean } | null;
   hasLocked: boolean;
@@ -108,6 +122,10 @@ export interface EngineState {
   activeLayerId: string;
   /** Bumps on every content change; thumbnails redraw from it. */
   revision: number;
+  graphs: readonly GraphExpression[];
+  analyses: ReadonlyMap<string, Analysis>;
+  /** Set when exactly one equation object is selected. */
+  mathId: string | null;
   clip: { page: boolean; layer: boolean };
   /** Bumps whenever objects are copied. */
   clipboardVersion: number;
@@ -141,6 +159,14 @@ export interface Measure {
   height: number;
   rotation: number;
   locked: boolean;
+}
+
+export interface EquationArt {
+  latex: string;
+  markup: string;
+  viewBox: { x: number; y: number; width: number; height: number };
+  width: number;
+  height: number;
 }
 
 export interface PageInfo {
@@ -200,6 +226,14 @@ export interface TextDraft {
   matrix: readonly number[];
 }
 
+export interface MathDraft {
+  /** Set when an existing equation is being edited. */
+  id: string | null;
+  latex: string;
+  /** Local equation space → screen pixels, for placing the editor. */
+  matrix: readonly number[];
+}
+
 export type Alignment = "left" | "center" | "right" | "top" | "middle" | "bottom";
 export type Arrangement = "front" | "forward" | "backward" | "back";
 
@@ -238,11 +272,25 @@ export class DrawingEngine {
   private pageClip: BoardPage | null = null;
   private layerClip: Layer | null = null;
   private clipboardVersion = 0;
+  private analyzed: { list: readonly GraphExpression[]; result: ReadonlyMap<string, Analysis> } = { list: [], result: new Map() };
   private shapeSettings: ShapeSettings = { shape: "rectangle", color: "#111827", fill: "transparent", width: 3 };
   private font: FontSettings = DEFAULT_FONT;
   private textColor = "#111827";
   private draft: { id: string | null; text: string; font: FontSettings; color: string; transform: DocObject["transform"] } | null = null;
+  /** `art` is the latest typeset form, which is what gets committed. */
+  private mathDraft: { id: string | null; latex: string; art: EquationArt | null; transform: DocObject["transform"] } | null = null;
   private contextMenu: EngineState["contextMenu"] = null;
+  private readonly plot = new TouchPlot({
+    probe: (screen) => this.probeGraph(screen),
+    locate: (point) => {
+      const { zoom, panX, panY } = this.viewport.getState();
+      return { x: panX + point.x * zoom * GRAPH_UNIT, y: panY - point.y * zoom * GRAPH_UNIT };
+    },
+    confirm: (point) => {
+      if (point.note === "intersection") this.pinIntersection({ x: point.x, y: point.y });
+      else this.togglePin(point.id, { x: point.x, y: point.y });
+    },
+  });
   private eraser: EraserSettings = { mode: "object", width: 24 };
   private editingShape: string | null = null;
   private pageSize: PageSize | null = null;
@@ -299,6 +347,7 @@ export class DrawingEngine {
       snap: (point) => this.snapPoint(point),
       gridSeparable: () => !["radial", "triangle", "isometric"].includes(this.grid.type),
       editText: (point) => this.editTextAt(point),
+      editEquation: (point) => this.editEquationAt(point),
       selectCreated: (id) => {
         this.setTool("select");
         this.selection.set([id]);
@@ -321,6 +370,7 @@ export class DrawingEngine {
       eraser: new EraserTool(context),
       hand: new HandTool(context),
       text: new TextTool(context),
+      equation: new TextTool(context, "equation"),
       shape: new ShapeTool(context),
     };
     this.snapshot = this.createSnapshot();
@@ -376,11 +426,12 @@ export class DrawingEngine {
 
   setTool(id: ToolId): void {
     if (id === this.activeToolId) return;
-    this.commitText();
+    this.commitDrafts();
     if (id === this.activeToolId) return;
     this.contextMenu = null;
     const previous = this.activeTool;
     previous.cancel();
+    this.plot.clear();
     previous.deactivate();
     this.activeToolId = id;
     if (id === "select") this.selectMode = "box";
@@ -687,6 +738,247 @@ export class DrawingEngine {
     this.transform(selected, (object) => multiply(turn, object.transform));
   }
 
+  // ---- Public API: equations and graphs ----
+
+  addExpression(latex = "", plotted = false): string {
+    const list = this.page.graphs ?? [];
+    const graph: GraphExpression = {
+      id: createId("eq"), latex, plotted, color: GRAPH_COLORS[list.length % GRAPH_COLORS.length], limits: {}, pins: [],
+    };
+    this.history.commit(new GraphListCommand(graph, list.length, true));
+    if (plotted) this.showGraphView();
+    this.graphsChanged();
+    return graph.id;
+  }
+
+  removeExpression(id: string): void {
+    const list = this.page.graphs ?? [];
+    const index = list.findIndex((g) => g.id === id);
+    if (index < 0) return;
+    this.history.commit(new GraphListCommand(list[index], index, false));
+    this.graphsChanged();
+  }
+
+  /** Edits are applied directly; typing doesn't fill the undo stack. */
+  updateExpression(id: string, change: Partial<Omit<GraphExpression, "id">>): void {
+    this.page.graphs = (this.page.graphs ?? []).map((g) => {
+      if (g.id !== id) return g;
+      // Locked points belong to the old curve.
+      const pins = change.latex !== undefined && change.latex !== g.latex ? (change.pins ?? [])
+        : "move" in change ? repin(g.pins, g.move, change.move) : (change.pins ?? g.pins);
+      if (change.latex !== undefined && change.latex !== g.latex && !("bend" in change)) change = { ...change, bend: undefined };
+      return { ...g, ...change, pins };
+    });
+    if (change.plotted) this.showGraphView();
+    this.graphsChanged();
+  }
+
+  /** Locks a point on a curve, or unlocks it when it is already there. */
+  togglePin(id: string, point: { x: number; y: number }): void {
+    const graph = this.page.graphs?.find((g) => g.id === id);
+    if (!graph) return;
+    const near = 8 / (this.viewport.zoom * GRAPH_UNIT);
+    const rest = graph.pins.filter((p) => Math.hypot(p.x - point.x, p.y - point.y) > near);
+    this.updateExpression(id, { pins: rest.length < graph.pins.length ? rest : [...graph.pins, point] });
+  }
+
+  /** The point on a plotted curve under the pointer (screen px), if any. */
+  probeGraph(screen: { x: number; y: number }): GraphProbe | null {
+    const rect = this.svg?.getBoundingClientRect();
+    if (!rect) return null;
+    const view = { ...this.viewport.getState(), width: rect.width, height: rect.height };
+    return probe(this.page.graphs ?? [], this.analyses(), view, screen);
+  }
+
+  /** Locks a crossing on every curve that passes through it. */
+  pinIntersection(point: { x: number; y: number }): void {
+    for (const g of this.page.graphs ?? []) {
+      const plot = this.analyses().get(g.id)?.plot;
+      if (!g.plotted || !plot || plot.kind === "points" || plot.kind === "vector") continue;
+      if (Math.abs(residual(plot)(point.x, point.y)) > 1e-5) continue;
+      if (!g.pins.some((p) => Math.hypot(p.x - point.x, p.y - point.y) < 1e-6)) this.updateExpression(g.id, { pins: [...g.pins, point] });
+    }
+  }
+
+  /** Where plotted curves cross, within the view. */
+  graphIntersections(): { x: number; y: number }[] {
+    const rect = this.svg?.getBoundingClientRect();
+    if (!rect) return [];
+    const view = { ...this.viewport.getState(), width: rect.width, height: rect.height };
+    return intersections(this.page.graphs ?? [], this.analyses(), view);
+  }
+
+  /** The part of the graph now on screen, in graph units. */
+  visibleGraphBox(): Required<GraphLimits> {
+    const rect = this.svg?.getBoundingClientRect();
+    const { zoom, panX, panY } = this.viewport.getState();
+    const scale = zoom * GRAPH_UNIT;
+    return {
+      xMin: -panX / scale, xMax: ((rect?.width ?? 0) - panX) / scale,
+      yMin: (panY - (rect?.height ?? 0)) / scale, yMax: panY / scale,
+    };
+  }
+
+  /** Cuts a plotted curve to the box and turns it into ordinary strokes. Returns an error message, or "". */
+  bindOut(id: string, box: Required<GraphLimits>): string {
+    const graph = this.page.graphs?.find((g) => g.id === id);
+    const plot = this.analyses().get(id)?.plot;
+    const layer = this.drawableLayer();
+    if (!graph || !plot) return "There is nothing to bind out.";
+    if (plot.kind === "vector") return "Vectors can't be bound out yet.";
+    if (!layer) return "The selected layer is hidden or locked.";
+    const values = [box.xMin, box.xMax, box.yMin, box.yMax];
+    if (!values.every(Number.isFinite) || box.xMax <= box.xMin || box.yMax <= box.yMin) return "Each range needs a smaller and a larger number.";
+    const width = (box.xMax - box.xMin) * GRAPH_UNIT;
+    const height = (box.yMax - box.yMin) * GRAPH_UNIT;
+    if (width > 20000 || height > 20000) return "That range is too large. Keep it within 200 units.";
+
+    const groupId = createId("group");
+    let objects: DocObject[];
+    if (plot.kind === "points") {
+      objects = plot.points
+        .filter((p) => p.x >= box.xMin && p.x <= box.xMax && p.y >= box.yMin && p.y <= box.yMax)
+        .map((p) => ({
+          id: createId("shape"), type: "shape", shape: "circle", layerId: layer.id, visible: true, locked: false,
+          transform: translation(p.x * GRAPH_UNIT - 5, -p.y * GRAPH_UNIT - 5), bounds: { x: 0, y: 0, width: 10, height: 10 },
+          style: { color: graph.color, fill: graph.color, width: 1, opacity: 1 },
+        }));
+    } else {
+      // Sample at one board px per step, with the box as the whole view.
+      const view = { zoom: 1, panX: -box.xMin * GRAPH_UNIT, panY: box.yMax * GRAPH_UNIT, width, height };
+      const clip = plot.kind === "implicit" ? { ...graph.limits, ...box } : plot.kind === "y" ? { ...graph.limits, yMin: box.yMin, yMax: box.yMax } : { ...graph.limits, xMin: box.xMin, xMax: box.xMax };
+      objects = sample(plot, clip, view).lines.map((line) => {
+        const points = line.map((p, i) => ({
+          x: p.x + box.xMin * GRAPH_UNIT, y: p.y - box.yMax * GRAPH_UNIT, pressure: 0.5, time: i,
+        }));
+        return {
+          id: createId("stroke"), type: "stroke", layerId: layer.id, visible: true, locked: false, transform: IDENTITY,
+          brushType: "monoline", style: { color: graph.color, width: 3, opacity: 1 }, points,
+          geometry: { kind: "centerline", pathData: buildCenterlinePath(points) }, bounds: boundsOfPoints(points),
+        } as DocObject;
+      });
+    }
+    if (objects.length === 0) return "No part of the curve lies inside that range.";
+    if (objects.length > 1) objects = objects.map((o) => ({ ...o, groupId, name: "Graph" }));
+    else objects[0].name = "Graph";
+    this.settle();
+    this.history.commit(new BindOutCommand(objects, id));
+    this.graphsChanged();
+    this.setTool("select");
+    this.selection.set(objects.map((o) => o.id));
+    return "";
+  }
+
+  /** Brings up axes so a plot has something to be read against. */
+  private showGraphView(): void {
+    if (!isAxisGraph(this.grid)) this.setGrid({ type: "graph", axis: true });
+    if (!this.showGrid) this.toggleGrid();
+  }
+
+  private analyses(): ReadonlyMap<string, Analysis> {
+    const list = this.page.graphs ?? [];
+    if (this.analyzed.list !== list) this.analyzed = { list, result: analyze(list) };
+    return this.analyzed.result;
+  }
+
+  private graphsChanged(): void {
+    this.dirty.viewport = true;
+    this.revision += 1;
+    this.refreshSnapshot();
+    this.scheduleRender();
+  }
+
+  // ---- Public API: equation objects ----
+
+  /** Places a typeset equation. `at` is in screen pixels. */
+  addMath(art: EquationArt, at?: { x: number; y: number }): void {
+    const layer = this.drawableLayer();
+    const rect = this.svg?.getBoundingClientRect();
+    if (!layer || !rect) return;
+    this.settle();
+    const center = this.viewport.screenToDocument(at ?? { x: rect.width / 2, y: rect.height / 2 });
+    const corner = this.snapPoint({ x: center.x - art.width / 2, y: center.y - art.height / 2 });
+    const object: MathObject = {
+      id: createId("math"), type: "math", layerId: layer.id, visible: true, locked: false,
+      transform: translation(corner.x, corner.y), style: { color: "#111827", width: 0, opacity: 1 }, ...mathContent(art),
+    };
+    this.history.commit(new AddObjectsCommand([object]));
+    this.setTool("select");
+    this.selection.set([object.id]);
+  }
+
+  getMath(id: string): MathObject | null {
+    const object = this.findObject(id);
+    return object?.type === "math" ? object : null;
+  }
+
+  /** Reopens an equation on the board for typing. */
+  editEquation(id: string): void {
+    const math = this.getMath(id);
+    if (!math || math.locked) return;
+    this.setTool("equation");
+    this.commitDrafts();
+    this.openMathDraft(math);
+  }
+
+  /** Starts a new equation in the middle of the view, for typing before the board is tapped. */
+  startEquation(): void {
+    const rect = this.svg?.getBoundingClientRect();
+    if (this.mathDraft || !rect || !this.drawableLayer()) return;
+    this.setTool("equation");
+    this.editEquationAt(this.viewport.screenToDocument({ x: rect.width / 2, y: rect.height / 3 }));
+  }
+
+  setEquationDraft(latex: string): void {
+    if (!this.mathDraft || this.mathDraft.latex === latex) return;
+    this.mathDraft = { ...this.mathDraft, latex };
+    this.refreshSnapshot();
+  }
+
+  /** The typeset form of the draft, which arrives a moment after the typing. */
+  setEquationArt(art: EquationArt): void {
+    if (this.mathDraft?.latex === art.latex) this.mathDraft.art = art;
+  }
+
+  /** Turns the draft into an equation object (or updates / removes the one being edited). */
+  commitEquation(): void {
+    const draft = this.mathDraft;
+    if (!draft) return;
+    this.mathDraft = null;
+    this.invalidate("document");
+
+    const existing = draft.id ? this.getMath(draft.id) : null;
+    const empty = draft.latex.replace(/\\placeholder(\[[^\]]*\])?\{[^}]*\}/g, "").trim() === "";
+    const art = draft.art;
+    const layer = this.drawableLayer();
+    let id: string | null = null;
+
+    if (existing) {
+      if (empty) {
+        const owner = this.page.layers.find((l) => l.objects.includes(existing))!;
+        this.history.commit(
+          new RemoveObjectsCommand([{ layerId: owner.id, index: owner.objects.indexOf(existing), object: existing }]),
+        );
+      } else if (art && art.latex !== existing.latex) {
+        id = existing.id;
+        this.replace([existing], [{ ...existing, ...mathContent(art) }]);
+      }
+    } else if (!empty && art && layer) {
+      const object: MathObject = {
+        id: createId("math"), type: "math", layerId: layer.id, visible: true, locked: false,
+        transform: draft.transform, style: { color: "#111827", width: 0, opacity: 1 }, ...mathContent(art),
+      };
+      id = object.id;
+      this.history.commit(new AddObjectsCommand([object]));
+    }
+
+    if (id && this.activeToolId === "equation") {
+      this.setTool("select");
+      this.selection.set([id]);
+    }
+    this.refreshSnapshot();
+  }
+
   // ---- Public API: grid ----
 
   setGrid(change: Partial<GridSettings>): void {
@@ -781,7 +1073,7 @@ export class DrawingEngine {
   selectObject(id: string, additive = false): void {
     const object = this.findObject(id);
     if (!object || !object.visible) return;
-    this.commitText();
+    this.commitDrafts();
     this.setTool("select");
     this.activeLayerId = object.layerId;
     if (!additive) this.selection.set([id]);
@@ -792,7 +1084,7 @@ export class DrawingEngine {
   updateObject(id: string, change: { name?: string; visible?: boolean; locked?: boolean }): void {
     const object = this.findObject(id);
     if (!object) return;
-    this.commitText();
+    this.commitDrafts();
     this.replace([object], [{ ...object, ...change }]);
     this.revision += 1;
     this.refreshSnapshot();
@@ -1023,6 +1315,7 @@ export class DrawingEngine {
       padding: options.padding,
       grid: options.grid ? this.grid : undefined,
       guides: options.guides,
+      ...(ids ? undefined : this.pageGraphs(page)),
     });
   }
 
@@ -1035,10 +1328,23 @@ export class DrawingEngine {
     return exportSvg({
       objects: layers.flatMap((l) => l.objects).filter((o) => !objectId || o.id === objectId).map((o) => (objectId ? { ...o, visible: true } : o)),
       page: objectId ? null : page.size,
+      ...(layerId || objectId ? undefined : this.pageGraphs(page)),
       background: null,
       defs: this.svg?.querySelector("defs") ?? null,
       padding: 16,
     }).svg;
+  }
+
+  /** A page's curves, and the part of the graph it was last looking at. */
+  private pageGraphs(page: BoardPage) {
+    const list = page.graphs ?? [];
+    if (!list.some((g) => g.plotted)) return {};
+    const rect = this.svg?.getBoundingClientRect();
+    const { zoom, panX, panY } = page.viewport;
+    return {
+      graphs: { list, analyses: analyze(list) },
+      area: { x: -panX / zoom, y: -panY / zoom, width: (rect?.width ?? 800) / zoom, height: (rect?.height ?? 600) / zoom },
+    };
   }
 
   private stowPage(): void {
@@ -1047,6 +1353,7 @@ export class DrawingEngine {
     const { zoom, panX, panY } = this.viewport.getState();
     Object.assign(record, {
       layers: this.page.layers,
+      graphs: this.page.graphs ?? [],
       size: this.pageSize,
       background: this.background,
       viewport: { zoom, panX, panY },
@@ -1054,7 +1361,7 @@ export class DrawingEngine {
   }
 
   private loadPage(record: BoardPage): void {
-    Object.assign(this.page, { id: record.id, name: record.name, layers: record.layers });
+    Object.assign(this.page, { id: record.id, name: record.name, layers: record.layers, graphs: record.graphs ?? [] });
     this.pageSize = record.size;
     this.background = record.background;
     if (this.svg) this.svg.style.background = this.background ?? "";
@@ -1074,7 +1381,7 @@ export class DrawingEngine {
 
   /** Finishes anything in progress before the page or layers change under it. */
   private settle(): void {
-    this.commitText();
+    this.commitDrafts();
     this.stopGlide();
     this.activeTool.cancel();
     this.flushStyleEdit();
@@ -1182,6 +1489,11 @@ export class DrawingEngine {
     this.refreshSnapshot();
   }
 
+  private commitDrafts(): void {
+    this.commitText();
+    this.commitEquation();
+  }
+
   /** Turns the draft into a selectable object (or updates / removes the one being edited). */
   commitText(): void {
     const draft = this.draft;
@@ -1272,19 +1584,46 @@ export class DrawingEngine {
         this.finishPick(this.colorAt(sample));
         return false;
       }
+      // A finger on a plotted curve reads and places points instead of starting a selection.
+      if (sample.pointerType === "touch" && this.activeToolId === "select" && this.plot.down(sample)) {
+        this.refreshSnapshot();
+        return true;
+      }
+      if (sample.pointerType === "touch") this.refreshSnapshot();
       return this.activeTool.onPointerDown(sample);
     },
     onPointerMove: (samples) => {
+      if (this.plot.busy) {
+        this.plot.move(samples[samples.length - 1]);
+        this.refreshSnapshot();
+        return;
+      }
       this.activeTool.onPointerMove(samples);
       // Keeps the measurement readout live while objects are being dragged.
       if (this.activeToolId === "select" && this.activeTool.isBusy()) this.refreshSnapshot();
     },
     onHover: (sample) => this.activeTool.onHover(sample),
     onPointerUp: (sample) => {
+      if (this.plot.busy) {
+        this.plot.up(sample);
+        this.refreshSnapshot();
+        return;
+      }
       this.activeTool.onPointerUp(sample);
       if (this.activeToolId === "hand") this.startGlide();
     },
-    onPointerCancel: () => this.activeTool.cancel(),
+    onPointerCancel: () => {
+      if (!this.plot.busy) return this.activeTool.cancel();
+      this.plot.cancel();
+      this.refreshSnapshot();
+    },
+    onPinch: (x, y, dx, dy, factor) => {
+      this.stopGlide();
+      this.viewport.panBy(dx, dy);
+      this.viewport.zoomAt({ x, y }, factor);
+      this.afterViewportChange();
+    },
+    onPinchEnd: () => this.activeTool.activate(),
     onWheel: (sample) => this.handleWheel(sample),
     onPanStart: () => {
       this.stopGlide();
@@ -1306,10 +1645,11 @@ export class DrawingEngine {
         return;
       }
       const point = this.viewport.screenToDocument({ x, y });
-      if (pickTopObject(this.page, point, 4 / this.viewport.zoom)?.type === "text") {
+      const hit = pickTopObject(this.page, point, 4 / this.viewport.zoom);
+      if (hit?.type === "text") {
         this.setTool("text");
         this.editTextAt(point);
-      }
+      } else if (hit?.type === "math") this.editEquation(hit.id);
     },
   };
 
@@ -1329,7 +1669,7 @@ export class DrawingEngine {
   // ---- Internals ----
 
   private openContextMenu(x: number, y: number): void {
-    this.commitText();
+    this.commitDrafts();
     this.activeTool.cancel();
     const point = this.viewport.screenToDocument({ x, y });
     this.menuPoint = point;
@@ -1421,7 +1761,7 @@ export class DrawingEngine {
   }
 
   private editTextAt(point: { x: number; y: number }): void {
-    if (this.draft) return this.commitText();
+    if (this.draft) return this.commitDrafts();
     const hit = pickTopObject(this.page, point, 4 / this.viewport.zoom);
     if (hit?.type === "text") {
       this.draft = { id: hit.id, text: hit.text, font: hit.font, color: hit.style.color, transform: hit.transform };
@@ -1434,6 +1774,26 @@ export class DrawingEngine {
     this.invalidate("document");
     this.refreshSnapshot();
     void loadFont(this.draft.font).then(() => this.remeasureText());
+  }
+
+  private editEquationAt(point: { x: number; y: number }): void {
+    if (this.mathDraft) return this.commitEquation();
+    const hit = pickTopObject(this.page, point, 4 / this.viewport.zoom);
+    if (hit?.type === "math") return this.openMathDraft(hit);
+    if (!this.drawableLayer()) return;
+    this.selection.clear();
+    const { x, y } = this.snapPoint(point);
+    // The click lands in the middle of the line.
+    this.mathDraft = { id: null, latex: "", art: null, transform: translation(x, this.snapToGrid ? y : y - 20) };
+    this.refreshSnapshot();
+  }
+
+  private openMathDraft(math: MathObject): void {
+    const { latex, markup, viewBox, bounds, transform } = math;
+    this.selection.clear();
+    this.mathDraft = { id: math.id, latex, art: { latex, markup, viewBox, width: bounds.width, height: bounds.height }, transform };
+    this.invalidate("document");
+    this.refreshSnapshot();
   }
 
   /** Once a web font arrives, text that uses it has to be measured and drawn again. */
@@ -1564,6 +1924,7 @@ export class DrawingEngine {
   }
 
   private readonly handleHistoryChange = (): void => {
+    this.dirty.viewport = true;
     this.revision += 1;
     this.selection.prune(this.page);
     this.dirty.document = true;
@@ -1615,7 +1976,13 @@ export class DrawingEngine {
         color: this.draft.color,
         matrix: multiply(this.viewportMatrix(), this.draft.transform),
       },
+      mathDraft: this.mathDraft && {
+        id: this.mathDraft.id,
+        latex: this.mathDraft.latex,
+        matrix: multiply(this.viewportMatrix(), this.mathDraft.transform),
+      },
       contextMenu: this.contextMenu,
+      graphCursor: this.plot.cursor,
       eraser: this.eraser,
       shapeEdit: this.shapeEditState(),
       measure: this.measure(selected),
@@ -1637,6 +2004,9 @@ export class DrawingEngine {
       })),
       activeLayerId: (this.page.layers.find((l) => l.id === this.activeLayerId) ?? this.page.layers[this.page.layers.length - 1]).id,
       revision: this.revision,
+      graphs: this.page.graphs ?? [],
+      analyses: this.analyses(),
+      mathId: selected.length === 1 && selected[0].type === "math" ? selected[0].id : null,
       clipboardVersion: this.clipboardVersion,
       imageId: selected.length === 1 && selected[0].type === "image" ? selected[0].id : null,
       clip: { page: !!this.pageClip, layer: !!this.layerClip },
@@ -1664,7 +2034,7 @@ export class DrawingEngine {
 
     if (this.dirty.document) {
       // The text being edited is shown by the editor instead.
-      const editingId = this.draft?.id;
+      const editingId = this.draft?.id ?? this.mathDraft?.id;
       this.renderer.renderPage(
         editingId
           ? { ...this.page, layers: this.page.layers.map((l) => ({ ...l, objects: l.objects.filter((o) => o.id !== editingId) })) }
@@ -1676,6 +2046,7 @@ export class DrawingEngine {
       this.renderer.renderViewport(this.viewport.getState());
       this.renderer.renderPageFrame(this.viewport.getState(), this.pageSize);
       this.renderer.renderGrid(this.viewport.getState(), this.showGrid ? this.grid : null);
+      this.renderer.renderGraphs(this.page.graphs ?? [], this.analyses(), this.viewport.getState());
       this.dirty.viewport = false;
     }
     if (this.dirty.preview) {
@@ -1687,6 +2058,11 @@ export class DrawingEngine {
       this.dirty.overlay = false;
     }
   };
+}
+
+/** The parts of an equation object that come from typesetting it. */
+function mathContent({ latex, markup, viewBox, width, height }: EquationArt) {
+  return { latex, markup, viewBox, bounds: { x: 0, y: 0, width, height } };
 }
 
 function textBounds(text: string, font: FontSettings) {
@@ -1711,6 +2087,7 @@ function describeSelection(selected: readonly DocObject[]): SelectionInfo {
 }
 
 function defaultName(object: DocObject): string {
+  if (object.type === "math") return "Equation";
   if (object.type === "shape") return SHAPE_SPECS[object.shape].label;
   if (object.type === "text") return object.text.split("\n")[0].slice(0, 28) || "Text";
   return object.type === "image" ? "Image" : "Stroke";

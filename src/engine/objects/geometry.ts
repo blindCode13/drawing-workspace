@@ -52,6 +52,7 @@ export function getOutline(object: DocObject): { paths: (readonly Vec2[])[]; fil
       const fill = object.style.fill;
       return { paths, filled: !isLinear(object.shape) && !!fill && fill !== "transparent" };
     }
+    case "math":
     case "image":
     case "text":
       return { paths: [loop(corners(object.bounds))], filled: true };

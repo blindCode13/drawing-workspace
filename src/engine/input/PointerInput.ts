@@ -12,6 +12,9 @@ export class PointerInput {
   private activePointerId: number | null = null;
   private panPointerId: number | null = null;
   private lastPan = { x: 0, y: 0 };
+  /** Fingers on the surface. A second one turns the gesture into pan and zoom. */
+  private touches = new Map<number, { x: number; y: number }>();
+  private pinching = false;
 
   attach(element: SVGSVGElement, handler: PointerInputHandler): void {
     this.detach();
@@ -47,6 +50,55 @@ export class PointerInput {
     this.handler = null;
     this.activePointerId = null;
     this.panPointerId = null;
+    this.touches.clear();
+    this.pinching = false;
+  }
+
+  /** The middle of the first two fingers and the distance between them. */
+  private spread() {
+    const [a, b] = [...this.touches.values()];
+    return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, distance: Math.hypot(a.x - b.x, a.y - b.y) };
+  }
+
+  /** Returns true when the press belongs to a two-finger gesture. */
+  private touchDown(event: PointerEvent): boolean {
+    this.touches.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (this.touches.size < 2) return false;
+    event.preventDefault();
+    try {
+      this.element!.setPointerCapture(event.pointerId);
+    } catch {
+      // The gesture still works while the fingers stay over the surface.
+    }
+    if (!this.pinching) {
+      // Whatever the first finger had started (a stroke, a marquee) was never meant.
+      if (this.activePointerId !== null) this.handler!.onPointerCancel();
+      this.activePointerId = null;
+      this.pinching = true;
+    }
+    return true;
+  }
+
+  private touchMove(event: PointerEvent): boolean {
+    if (!this.touches.has(event.pointerId)) return false;
+    const before = this.pinching ? this.spread() : null;
+    this.touches.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (!before) return false;
+    if (this.touches.size < 2) return true;
+    const after = this.spread();
+    const rect = this.element!.getBoundingClientRect();
+    const factor = before.distance > 0 && after.distance > 0 ? after.distance / before.distance : 1;
+    this.handler!.onPinch(after.x - rect.left, after.y - rect.top, after.x - before.x, after.y - before.y, factor);
+    return true;
+  }
+
+  private touchEnd(event: PointerEvent): boolean {
+    if (!this.touches.delete(event.pointerId) || !this.pinching) return false;
+    if (this.touches.size < 2) {
+      this.pinching = false;
+      this.handler?.onPinchEnd();
+    }
+    return true;
   }
 
   private normalize(event: PointerEvent, rect: DOMRect): InputSample {
@@ -71,6 +123,7 @@ export class PointerInput {
   private readonly handlePointerDown = (event: PointerEvent): void => {
     const { element, handler } = this;
     if (!element || !handler) return;
+    if (event.pointerType === "touch" && this.touchDown(event)) return;
     // Recover if a pan's release event was lost: a new press while the pan button isn't held ends it.
     if (this.panPointerId !== null) {
       if (((event.buttons ?? 0) & 4) === 0) {
@@ -110,6 +163,7 @@ export class PointerInput {
   private readonly handlePointerMove = (event: PointerEvent): void => {
     const { element, handler } = this;
     if (!element || !handler) return;
+    if (this.touchMove(event)) return;
 
     if (event.pointerId === this.panPointerId) {
       handler.onPan(event.clientX - this.lastPan.x, event.clientY - this.lastPan.y);
@@ -133,6 +187,7 @@ export class PointerInput {
 
   private readonly handlePointerUp = (event: PointerEvent): void => {
     const { element, handler } = this;
+    if (this.touchEnd(event)) return;
     if (element && handler && event.pointerId === this.panPointerId) {
       if (event.button === 1) {
         this.panPointerId = null;
@@ -146,6 +201,7 @@ export class PointerInput {
   };
 
   private readonly handlePointerCancel = (event: PointerEvent): void => {
+    if (this.touchEnd(event)) return;
     if (event.pointerId === this.panPointerId) {
       this.panPointerId = null;
       this.handler?.onPanEnd();
